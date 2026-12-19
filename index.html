@@ -108,6 +108,12 @@
       <button id="btnAthEnvoyer">Envoyer</button>
     </div>
     <div id="athEtat" class="sub" style="margin-top:8px"></div>
+    <div id="musique" class="row" style="display:none;margin-top:10px;align-items:center;gap:10px">
+      <img id="muCouv" alt="" style="width:48px;height:48px;border-radius:8px;object-fit:cover;background:var(--panel2)">
+      <div style="flex:1;min-width:120px"><b id="muTitre"></b><div id="muArtiste" class="sub"></div></div>
+      <button id="muPrec" title="Précédent">⏮</button><button id="muPlay" title="Lecture / pause">⏸</button><button id="muSuiv" title="Suivant">⏭</button>
+    </div>
+    <audio id="lecteur" preload="auto" playsinline></audio>
   </section>
   <section class="card">
     <h2>État de l'appareil</h2>
@@ -535,6 +541,7 @@ function bulle(cls,txt){const b=document.createElement('div');b.className='bulle
 function texteBulle(b,txt){b.firstChild.nodeValue=txt;$('conv').scrollTop=1e9;}
 function metaBulle(b,txt){b.querySelector('.meta').textContent=txt;}
 function audioPret(){try{if(navigator.audioSession&&!(ath.rec&&ath.rec.state==='recording'))navigator.audioSession.type='playback';}catch(e){}
+  muDebloquer();
   if(!ath.ctx){ath.ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ath.ctx.state==='suspended')ath.ctx.resume();}
 async function jouer(b64){
   audioPret();
@@ -550,7 +557,8 @@ async function parler({audio,nomAudio,texte}){
   const agent=$('athAgent').checked, t0=performance.now();
   const moi=bulle('moi',texte||(audio?'🎙 …':'')); if(ath.photo)metaBulle(moi,'📷 photo jointe');
   const elle=bulle('elle','…'); let rep='', premierSon=null;
-  const fd=new FormData(); fd.append('session',ath.session); fd.append('mode',agent?'agent':'rapide');
+  muBaisser();
+  const fd=new FormData(); fd.append('session',ath.session); fd.append('mode',agent?'agent':'rapide'); fd.append('etat',etatPourAthena());
   if(texte)fd.append('texte',texte); if(audio)fd.append('audio',audio,nomAudio||'parole.webm');
   if(ath.photo&&!agent)fd.append('photo',ath.photo,'vu.jpg');
   ath.photo=null; $('photoJointe').style.display='none';
@@ -569,6 +577,13 @@ async function parler({audio,nomAudio,texte}){
         else if(e.t==='photo'){log('Photo rangée sur ProArt : '+e.path,'log-ok');}
         else if(e.t==='erreur'){texteBulle(elle,(rep?rep+'\n':'')+'⚠ '+e.texte);}
         else if(e.t==='info'){$('athEtat').textContent=e.texte;}
+        else if(e.t==='outil'){$('athEtat').textContent='⚙ '+e.nom;
+          if(!rep){const a=e.args||{};texteBulle(elle,({musique_jouer:'🎵 '+(a.recherche||'au hasard'),musique_controle:'🎵 '+(a.action||''),
+            lunettes:'👓 '+(a.action||''),meteo:'🌦 météo '+(a.lieu||''),note:'📝 '+(a.texte||''),notes_lire:'📝 notes',
+            demander_athena:'➜ ATHENA : '+(a.demande||'')})[e.nom]||('⚙ '+e.nom));}}
+        else if(e.t==='musique'){muPreparer(e.pistes,e.quoi);}
+        else if(e.t==='controle'){muControle(e.action,e.niveau);}
+        else if(e.t==='lunettes'){lunettesAction(e.action);}
         else if(e.t==='fin'){ if(!rep&&e.texte)texteBulle(elle,e.texte);
           const tot=(performance.now()-t0)/1000;
           metaBulle(elle,(premierSon!==null?'1re phrase dite en '+premierSon.toFixed(1)+' s · ':'')+'fini en '+tot.toFixed(1)+' s'+(agent?' · agent':''));
@@ -577,7 +592,7 @@ async function parler({audio,nomAudio,texte}){
       }
     }
   }catch(err){texteBulle(elle,'⚠ '+err.message);$('athEtat').textContent='';}
-  ath.occupe=false;
+  ath.occupe=false; muApresTour();
 }
 // Réponses tardives de l'agent : elles arrivent en annonces de ZEUS (porte voix).
 function suivreAnnonces(){
@@ -595,7 +610,7 @@ $('btnMicro').onclick=async()=>{
   audioPret();
   if(ath.rec&&ath.rec.state==='recording'){ath.rec.stop();return;}
   if(!aAcces()){alert('Pas d\'accès à proart (Tailscale ou jeton).');return;}
-  prechauffer();
+  prechauffer(); muBaisser();
   try{
     try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch(e){}
     const flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
@@ -618,7 +633,6 @@ $('btnMicro').onclick=async()=>{
   }catch(err){alert('Micro indisponible : '+err.message);}
 };
 $('btnAthEnvoyer').onclick=()=>{const t=$('athTexte').value.trim();if(!t&&!ath.photo)return;
-  if($('athAgent').checked){alert('Le mode agent passe par la voix : appuie sur 🎙 Parler.');return;}
   $('athTexte').value='';parler({texte:t});};
 $('athTexte').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnAthEnvoyer').click();});
 $('btnAthPhoto').onclick=()=>$('athPhoto').click();
@@ -626,6 +640,58 @@ $('athPhoto').onchange=()=>{const f=$('athPhoto').files[0];$('athPhoto').value='
   const z=$('photoJointe');z.style.display='block';z.textContent='📷 '+f.name+' ('+fmt(f.size)+') jointe au prochain message — parle ou écris ta demande';prechauffer();};
 $('btnOublier').onclick=async()=>{try{await api('POST','/api/athena/oublier',JSON.stringify({session:ath.session}),{'Content-Type':'application/json'});}catch(e){}
   ath.session=crypto.randomUUID?crypto.randomUUID():String(Date.now());localStorage.setItem('w610Session',ath.session);$('conv').innerHTML='';};
+
+// ---- Musique (outils d'ATHENA) : lecteur de la page, commandes de l'écran verrouillé / des écouteurs ----
+const mu={liste:[],i:0,veut:false,debloque:false,attente:false};
+const lecteur=$('lecteur');
+function silenceWav(){const n=800,b=new ArrayBuffer(44+n),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i));};
+  w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);
+  for(let i=0;i<n;i++)v.setUint8(44+i,128);return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));}
+function muDebloquer(){if(mu.debloque||mu.liste.length)return;mu.debloque=true;
+  try{lecteur.src=silenceWav();lecteur.play().then(()=>lecteur.pause()).catch(()=>{mu.debloque=false;});}catch(e){mu.debloque=false;}}
+function muAfficher(){const m=mu.liste[mu.i];$('musique').style.display=m?'flex':'none';if(!m)return;
+  $('muTitre').textContent=m.titre;$('muArtiste').textContent=m.artiste+(m.album?' · '+m.album:'');$('muCouv').src=m.couv;
+  $('muPlay').textContent=lecteur.paused?'▶':'⏸';
+  if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:m.titre,artist:m.artiste,album:m.album,
+    artwork:[{src:new URL(m.couv,location.href).href,sizes:'512x512',type:'image/jpeg'}]});}catch(e){}}}
+function muCharger(i){if(!mu.liste.length)return;mu.i=(i+mu.liste.length)%mu.liste.length;lecteur.src=mu.liste[mu.i].url;muAfficher();}
+function muJouer(){if(!mu.liste.length)return;mu.veut=true;lecteur.play().catch(e=>log('Musique : '+e.message,'log-warn'));}
+function muPreparer(pistes,quoi){mu.liste=pistes||[];muCharger(0);mu.veut=true;mu.attente=true;log('Musique : '+(quoi||'au hasard')+' ('+mu.liste.length+' morceaux)','log-ok');}
+function muBaisser(){if(!lecteur.paused)lecteur.pause();}   // ATHENA parle ou écoute : la musique se tait, et reprend après
+function muApresTour(){const att=ath.ctx?Math.max(0,ath.fin-ath.ctx.currentTime)*1000:0;
+  setTimeout(()=>{if(mu.veut&&mu.liste.length&&lecteur.paused&&!ath.occupe&&!(ath.rec&&ath.rec.state==='recording'))muJouer();mu.attente=false;},att+300);}
+function muControle(a,niveau){
+  if(a==='pause'){mu.veut=false;lecteur.pause();}
+  else if(a==='reprendre'){mu.veut=true;}
+  else if(a==='suivant'){muCharger(mu.i+1);mu.veut=true;}
+  else if(a==='precedent'){muCharger(lecteur.currentTime>5?mu.i:mu.i-1);mu.veut=true;}
+  else if(a==='arreter'){mu.veut=false;lecteur.pause();mu.liste=[];muAfficher();}
+  else if(a==='plus_fort')lecteur.volume=Math.min(1,lecteur.volume+0.2);
+  else if(a==='moins_fort')lecteur.volume=Math.max(0,lecteur.volume-0.2);
+  else if(a==='volume'&&niveau!=null)lecteur.volume=Math.max(0,Math.min(1,niveau/100));
+  muAfficher();}
+lecteur.addEventListener('ended',()=>{if(mu.i+1<mu.liste.length){muCharger(mu.i+1);muJouer();}else{mu.veut=false;muAfficher();}});
+lecteur.addEventListener('play',muAfficher);lecteur.addEventListener('pause',muAfficher);
+lecteur.addEventListener('error',()=>{if(mu.liste.length){log('Morceau illisible, suivant.','log-warn');if(mu.i+1<mu.liste.length){muCharger(mu.i+1);if(mu.veut)muJouer();}}});
+$('muPlay').onclick=()=>{audioPret();if(lecteur.paused){muJouer();}else{mu.veut=false;lecteur.pause();}};
+$('muSuiv').onclick=()=>{audioPret();muCharger(mu.i+1);muJouer();};
+$('muPrec').onclick=()=>{audioPret();muCharger(lecteur.currentTime>5?mu.i:mu.i-1);muJouer();};
+if('mediaSession' in navigator){try{
+  navigator.mediaSession.setActionHandler('play',()=>muJouer());
+  navigator.mediaSession.setActionHandler('pause',()=>{mu.veut=false;lecteur.pause();});
+  navigator.mediaSession.setActionHandler('nexttrack',()=>{muCharger(mu.i+1);muJouer();});
+  navigator.mediaSession.setActionHandler('previoustrack',()=>{muCharger(mu.i-1);muJouer();});}catch(e){}}
+
+// ---- Ce qu'ATHENA sait de l'appareil, et ses commandes aux lunettes ----
+function etatPourAthena(){const m=mu.liste[mu.i],v=id=>{const t=$(id).textContent;return t==='–'?'':t;};
+  const c=[v('sPhotos')&&v('sPhotos')+' photos',v('sVideos')&&v('sVideos')+' vidéos',v('sAudios')&&v('sAudios')+' audios'].filter(Boolean).join(', ');
+  return JSON.stringify({connecte:!!(relaisMode?relaisConnecte:(device&&device.gatt&&device.gatt.connected)),relais:relaisMode,
+    batterie:v('vBat'),compteurs:c,ios:/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),
+    musique:m&&mu.veut?m.titre+' de '+m.artiste:''});}
+const ACTIONS_LUNETTES={photo:[0x02,0x01,0x01],video_debut:[0x02,0x01,0x02],video_fin:[0x02,0x01,0x03],audio_debut:[0x02,0x01,0x08],
+  audio_fin:[0x02,0x01,0x0c],photo_ia:[0x02,0x01,0x06,0x06,0x06],trouver:[0x02,0x01,0x0d]};
+function lunettesAction(a){const p=ACTIONS_LUNETTES[a];if(p)ctl(p,'ATHENA : '+a).catch(e=>log('ATHENA → lunettes : '+e.message,'log-warn'));}
 
 // ---- Récupération des médias par proart (son Bluetooth + son Wi-Fi) ----
 async function proartRecuperer(lister){
