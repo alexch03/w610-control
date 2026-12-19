@@ -114,6 +114,14 @@
       <button id="muPrec" title="Précédent">⏮</button><button id="muPlay" title="Lecture / pause">⏸</button><button id="muSuiv" title="Suivant">⏭</button>
     </div>
     <audio id="lecteur" preload="auto" playsinline></audio>
+    <div class="row" style="margin-top:10px;align-items:center">
+      <button id="btnVision" title="Caméra du téléphone regardée en continu par ATHENA">👁 Vision</button>
+      <input id="visConsigne" type="text" placeholder="Préviens-moi si…" autocomplete="off" style="flex:1;min-width:140px">
+    </div>
+    <div id="visBloc" class="row" style="display:none;margin-top:8px;align-items:center;gap:10px">
+      <video id="visVideo" playsinline muted autoplay style="width:120px;border-radius:8px;background:#000"></video>
+      <div id="visEtat" class="sub" style="flex:1"></div>
+    </div>
   </section>
   <section class="card">
     <h2>État de l'appareil</h2>
@@ -580,10 +588,11 @@ async function parler({audio,nomAudio,texte}){
         else if(e.t==='outil'){$('athEtat').textContent='⚙ '+e.nom;
           if(!rep){const a=e.args||{};texteBulle(elle,({musique_jouer:'🎵 '+(a.recherche||'au hasard'),musique_controle:'🎵 '+(a.action||''),
             lunettes:'👓 '+(a.action||''),meteo:'🌦 météo '+(a.lieu||''),note:'📝 '+(a.texte||''),notes_lire:'📝 notes',
-            demander_athena:'➜ ATHENA : '+(a.demande||'')})[e.nom]||('⚙ '+e.nom));}}
+            demander_athena:'➜ ATHENA : '+(a.demande||''),regarder:'👓 regarde…',surveiller:'👁 '+(a.consigne||'stop')})[e.nom]||('⚙ '+e.nom));}}
         else if(e.t==='musique'){muPreparer(e.pistes,e.quoi);}
         else if(e.t==='controle'){muControle(e.action,e.niveau);}
         else if(e.t==='lunettes'){lunettesAction(e.action);}
+        else if(e.t==='vision'){if(e.consigne){$('visConsigne').value=e.consigne;visDemarrer();}else visArreter();}
         else if(e.t==='fin'){ if(!rep&&e.texte)texteBulle(elle,e.texte);
           const tot=(performance.now()-t0)/1000;
           metaBulle(elle,(premierSon!==null?'1re phrase dite en '+premierSon.toFixed(1)+' s · ':'')+'fini en '+tot.toFixed(1)+' s'+(agent?' · agent':''));
@@ -682,6 +691,39 @@ if('mediaSession' in navigator){try{
   navigator.mediaSession.setActionHandler('pause',()=>{mu.veut=false;lecteur.pause();});
   navigator.mediaSession.setActionHandler('nexttrack',()=>{muCharger(mu.i+1);muJouer();});
   navigator.mediaSession.setActionHandler('previoustrack',()=>{muCharger(mu.i-1);muJouer();});}catch(e){}}
+
+// ---- Vision : la caméra du téléphone regardée en continu (≈ 1 image/s), alerte dite quand la consigne se réalise ----
+const vis={actif:false,flux:null,n:0,somme:0,derniere:'',quand:0};
+async function visDemarrer(){
+  if(vis.actif)return; if(!aAcces()){alert('Pas d\'accès à proart.');return;}
+  try{vis.flux=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});}
+  catch(e){alert('Caméra indisponible : '+e.message);return;}
+  $('visVideo').srcObject=vis.flux;$('visBloc').style.display='flex';$('btnVision').textContent='⏹ Vision';
+  vis.actif=true;vis.n=0;vis.somme=0;audioPret();visBoucle();}
+function visArreter(){vis.actif=false;if(vis.flux)vis.flux.getTracks().forEach(t=>t.stop());vis.flux=null;
+  $('visBloc').style.display='none';$('btnVision').textContent='👁 Vision';}
+async function visBoucle(){
+  const v=$('visVideo'),c=document.createElement('canvas');
+  while(vis.actif){
+    const t0=performance.now();
+    try{
+      if(!v.videoWidth){await dormir(300);continue;}
+      const l=Math.min(640,v.videoWidth);c.width=l;c.height=Math.round(v.videoHeight*l/v.videoWidth);
+      c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+      const b64=c.toDataURL('image/jpeg',0.6).split(',')[1];
+      const r=await fetch('/api/vision',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+jeton()},
+        body:JSON.stringify({image:b64,consigne:$('visConsigne').value.trim(),session:ath.session})});
+      const j=await r.json(); if(!r.ok)throw new Error(j.erreur||('HTTP '+r.status));
+      const dt=(performance.now()-t0)/1000; vis.n++; vis.somme+=dt;
+      $('visEtat').textContent=(j.alerte?'⚠ ':'')+j.texte+' · '+(vis.somme/vis.n).toFixed(1)+' s/image';
+      // même alerte : pas répétée avant 20 s
+      if(j.alerte&&(j.texte!==vis.derniere||Date.now()-vis.quand>20000)){vis.derniere=j.texte;vis.quand=Date.now();
+        const b=bulle('elle',j.texte);metaBulle(b,'vision · alerte');if(j.wav)jouer(j.wav);if(navigator.vibrate)navigator.vibrate(200);}
+    }catch(e){$('visEtat').textContent='⚠ '+e.message;await dormir(2000);}
+    await dormir(Math.max(0,1000-(performance.now()-t0)));   // au plus 1 image par seconde (mesuré : 0,6-1,1 s par image côté proart)
+  }
+}
+$('btnVision').onclick=()=>{audioPret();vis.actif?visArreter():visDemarrer();};
 
 // ---- Ce qu'ATHENA sait de l'appareil, et ses commandes aux lunettes ----
 function etatPourAthena(){const m=mu.liste[mu.i],v=id=>{const t=$(id).textContent;return t==='–'?'':t;};
