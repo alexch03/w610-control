@@ -7,6 +7,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="W610">
 <meta name="theme-color" content="#0b0f14">
 <style>
   :root{
@@ -66,6 +70,13 @@
   .micro.rec{background:var(--bad);color:#fff;animation:pulse 1s infinite}
   @keyframes pulse{50%{opacity:.6}}
   input[type=text]{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px}
+  .micro{font-size:18px;padding:16px 22px;flex:1;min-width:180px}
+  .galerie{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:10px}
+  .galerie .tuile{position:relative;background:var(--panel2);border:1px solid var(--line);border-radius:8px;aspect-ratio:1;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dim);text-align:center}
+  .galerie img{width:100%;height:100%;object-fit:cover}
+  .galerie .tuile span{position:absolute;bottom:2px;left:4px;right:4px;font-size:10px;color:#fff;text-shadow:0 0 3px #000}
+  #visionneuse{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;z-index:9;flex-direction:column;gap:10px}
+  #visionneuse.show{display:flex} #visionneuse img,#visionneuse video{max-width:96vw;max-height:84vh}
   footer{max-width:1100px;margin:0 auto;padding:0 20px 30px;color:var(--dim);font-size:12px}
 </style>
 </head>
@@ -88,6 +99,7 @@
       <button id="btnMicro" class="primary micro">🎙 Parler</button>
       <input id="athPhoto" type="file" accept="image/*" hidden>
       <button id="btnAthPhoto">📷 Photo</button>
+      <button id="btnAthLunettes" title="Photo prise par les lunettes, envoyée en Bluetooth">👓 Regarde</button>
       <label class="sub" style="display:flex;gap:6px;align-items:center"><input id="athAgent" type="checkbox"> Agent</label>
       <button id="btnOublier">Nouvelle conversation</button>
     </div>
@@ -99,6 +111,7 @@
   </section>
   <section class="card">
     <h2>État de l'appareil</h2>
+    <div id="portee" class="sub" style="margin:-4px 0 10px">iPhone : par proart quand les lunettes sont à sa portée (maison) ; ailleurs, ouvre la page dans Bluefy. Android : Bluetooth direct.</div>
     <div class="grid3" style="margin-bottom:12px">
       <div class="stat"><div class="n" id="sPhotos">–</div><div class="l">Photos</div></div>
       <div class="stat"><div class="n" id="sVideos">–</div><div class="l">Vidéos</div></div>
@@ -154,11 +167,13 @@
       <button id="btnApOn" disabled>Activer le point d'accès</button>
       <button id="btnApOff" class="danger" disabled>Fin du transfert</button>
     </div>
+    <div id="blocProart">
     <div class="row" style="margin-top:10px">
-      <button id="btnProartRecup" class="primary">⬇ Récupérer via ProArt</button>
+      <button id="btnProartRecup" class="primary">⬇ Récupérer les médias (proart)</button>
       <button id="btnProartListe">Lister seulement</button>
     </div>
     <div id="proartEtat" class="sub" style="margin-top:6px;white-space:pre-wrap"></div>
+    </div>
     <div id="wifiBox" class="wifi"></div>
     <div class="note">Le navigateur peut <b>allumer</b> le Wi-Fi des lunettes et lire ses identifiants, mais il ne peut pas
       faire rejoindre ce réseau au téléphone ou au PC. « Récupérer via ProArt » : proart fait tout lui-même (son Bluetooth + son Wi-Fi), lunettes allumées
@@ -174,7 +189,7 @@
       démarrer/arrêter le live (+ heartbeat 5 s) ; la vidéo passe par le Wi-Fi, pas le BT.</div>
   </section>
 
-  <section class="card">
+  <section class="card" id="carteEnvoi">
     <h2>Envoyer vers ProArt</h2>
     <div class="row">
       <input id="upJeton" type="password" placeholder="Jeton ProArt" autocomplete="off" style="flex:1;min-width:160px">
@@ -188,6 +203,12 @@
       <button id="btnStop" class="danger" disabled>Pause</button>
     </div>
     <div id="upListe" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card" id="carteGalerie" style="grid-column:1/-1">
+    <h2>Médias sur ProArt</h2>
+    <div class="row"><button id="btnGalerie">Rafraîchir</button><span id="galerieEtat" class="sub"></span></div>
+    <div id="galerie" class="galerie"></div>
   </section>
 
   <section class="card">
@@ -216,6 +237,7 @@
   Communique directement avec le service de contrôle <code>de5bf728</code> des lunettes via Web Bluetooth.
   Ouvre cette page dans <b>Chrome ou Edge</b> (desktop ou Android), lunettes allumées et <b>non appairées</b> comme casque.
 </footer>
+<div id="visionneuse"><div id="visionCorps"></div><button id="btnFermerVision">Fermer</button></div>
 
 <script>
 const SVC   = 'de5bf728-d711-4e47-af26-65e3012a5dc7';
@@ -240,7 +262,12 @@ const u16=(p,i)=>p[i]|(p[i+1]<<8);
 async function send(cmd,payload,label){
   const f=frame(cmd,payload);
   log(`» ${label} (${hex(payload)})`,'log-tx');
-  await chWr.writeValueWithoutResponse(f);
+  if(relaisMode){
+    const {code,j}=await api('POST','/api/ble/trame',JSON.stringify({cmd,p:hex(payload).replace(/ /g,'')}),{'Content-Type':'application/json'});
+    if(code!==200)log('Relais proart : '+(j.erreur||('HTTP '+code)),'log-warn');
+    return;
+  }
+  if(chWr.writeValueWithoutResponse)await chWr.writeValueWithoutResponse(f); else await chWr.writeValue(f);   // Bluefy / anciens moteurs
 }
 // commande glassesControl 0x41
 const ctl=(payload,label)=>send(0x41,payload,label);
@@ -264,7 +291,8 @@ async function gattSetup(){
 }
 
 async function connect(){
-  if(!navigator.bluetooth){alert('Web Bluetooth indisponible. Ouvre cette page dans Chrome ou Edge (pas Firefox/Safari).');return;}
+  if(relaisMode)return connecterRelais();
+  if(!navigator.bluetooth){alert('Bluetooth web indisponible : sur iPhone ouvre la page dans Bluefy, sur Android dans Chrome.');return;}
   try{
     log('Sélection de l\'appareil…');
     device=await navigator.bluetooth.requestDevice({
@@ -297,7 +325,39 @@ let hbTimer=null;
 function startHeartbeat(){stopHeartbeat();hbTimer=setInterval(()=>send(0x45,[0x04],'heartbeat live').catch(()=>{}),5000);}
 function stopHeartbeat(){if(hbTimer){clearInterval(hbTimer);hbTimer=null;}}
 function onDisconnect(){stopHeartbeat();setConnected(false);chNtf=chWr=server=null;rxBuf=new Uint8Array(0);rxExpect=0;log('Déconnecté.','log-warn');}
-async function disconnect(){try{await ctl([0x02,0x01,0x09],'fin_transfert');}catch(e){} if(device?.gatt.connected)device.gatt.disconnect();}
+async function disconnect(){
+  if(relaisMode){stopHeartbeat();try{await api('POST','/api/ble/deconnecter','{}',{'Content-Type':'application/json'});}catch(e){} relaisConnecte=false;setConnected(false);return;}
+  try{await ctl([0x02,0x01,0x09],'fin_transfert');}catch(e){} if(device?.gatt.connected)device.gatt.disconnect();}
+
+// ---- Mode relais : sans Bluetooth web (Safari/Chrome sur iPhone), proart tient la connexion et relaie les trames ----
+let backend=false, relaisMode=false, identite=false, acces=false, relaisConnecte=false, fluxSeq=-1, fluxTimer=null, mediasVu=false;
+async function connecterRelais(){
+  log('Connexion par proart (son Bluetooth) : lunettes allumées et à portée de proart…');
+  $('state').textContent='Relais proart : recherche…';
+  suivreFlux();
+  const {code,j}=await api('POST','/api/ble/connecter','{}',{'Content-Type':'application/json'});
+  if(code===200&&j.connecte){relaisConnecte=true;device={name:(j.nom||'W610')+' · via proart'};setConnected(true);}
+  else{$('state').textContent='Relais proart : lunettes introuvables';log('Lunettes introuvables par proart (hors de portée, éteintes, ou connectées ailleurs). Dehors : Bluefy.','log-warn');}
+}
+function suivreFlux(){
+  if(fluxTimer)return;
+  fluxTimer=setInterval(async()=>{
+    try{
+      const {code,j}=await api('GET','/api/ble/flux?depuis='+(fluxSeq<0?1e12:fluxSeq)); if(code!==200)return;
+      if(fluxSeq>=0){
+        for(const [,,h] of j.paquets)packet(Uint8Array.from(h.match(/../g).map(x=>parseInt(x,16))));
+        for(const [,,t] of j.journal){log('proart : '+t,'log-sys'); if(j.medias&&(j.medias.en_cours||!mediasVu))$('proartEtat').textContent=t;}
+      }
+      fluxSeq=j.seq;
+      if(relaisMode&&j.connecte!==relaisConnecte){relaisConnecte=j.connecte;if(j.connecte)device={name:(j.nom||'W610')+' · via proart'};setConnected(j.connecte);}
+      const m=j.medias||{};
+      if(m.fini&&!mediasVu){mediasVu=true;
+        $('proartEtat').textContent=m.lister?('Sur les lunettes : '+(m.liste||[]).join(', ')||'rien'):(m.ok?('✔ '+(m.fichiers||[]).length+' fichier(s) rangé(s) sur proart'):'⚠ '+(m.erreur||'échec'));
+        chargerGalerie();}
+      if(!j.voulu&&!j.connecte&&!m.en_cours&&!relaisMode){clearInterval(fluxTimer);fluxTimer=null;}
+    }catch(e){}
+  },700);
+}
 
 // ---- réception avec réassemblage des gros paquets (comme _notif) ----
 function onData(d){
@@ -396,10 +456,11 @@ async function api(methode,chemin,corps,entetes={}){
   let j={};try{j=await r.json();}catch(e){}
   return {code:r.status,j};
 }
+const aAcces=()=>acces||!!jeton();
 async function testerJeton(){
   const e=$('upJetonEtat');
-  if(!jeton()){e.textContent='aucun jeton';return false;}
-  try{const {code}=await api('GET','/api/ping');e.textContent=code===200?'jeton OK':(code===401?'jeton refusé':'erreur '+code);return code===200;}
+  try{const {code}=await api('GET','/api/ping');acces=code===200;
+    e.textContent=acces?(jeton()?'jeton OK':'accès Tailscale'):(jeton()?'jeton refusé':'aucun jeton');return acces;}
   catch(err){e.textContent='ProArt injoignable';return false;}
 }
 $('upJeton').value=jeton()?'••••••••':'';
@@ -464,7 +525,6 @@ $('btnEnvoyer').onclick=async()=>{
   $('btnEnvoyer').disabled=!aEnvoyer.some(x=>!x.fini);
 };
 window.addEventListener('beforeunload',e=>{if(enCours){e.preventDefault();e.returnValue='';}});
-if(jeton())testerJeton();
 
 // ---- ATHENA : parler (voix ou texte, avec photo) et l'entendre (voix de la narratrice) ----
 const ath={session:localStorage.getItem('w610Session')||(crypto.randomUUID?crypto.randomUUID():String(Date.now())),
@@ -474,7 +534,8 @@ function bulle(cls,txt){const b=document.createElement('div');b.className='bulle
   const m=document.createElement('span');m.className='meta';b.appendChild(m);$('conv').appendChild(b);$('conv').scrollTop=1e9;return b;}
 function texteBulle(b,txt){b.firstChild.nodeValue=txt;$('conv').scrollTop=1e9;}
 function metaBulle(b,txt){b.querySelector('.meta').textContent=txt;}
-function audioPret(){if(!ath.ctx){ath.ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ath.ctx.state==='suspended')ath.ctx.resume();}
+function audioPret(){try{if(navigator.audioSession&&!(ath.rec&&ath.rec.state==='recording'))navigator.audioSession.type='playback';}catch(e){}
+  if(!ath.ctx){ath.ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ath.ctx.state==='suspended')ath.ctx.resume();}
 async function jouer(b64){
   audioPret();
   const oct=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)).buffer;
@@ -484,7 +545,7 @@ async function jouer(b64){
 }
 async function prechauffer(){try{await api('POST','/api/athena/prechauffer');}catch(e){}}
 async function parler({audio,nomAudio,texte}){
-  if(ath.occupe)return; if(!jeton()){alert('Jeton ProArt manquant (carte « Envoyer vers ProArt »).');return;}
+  if(ath.occupe)return; if(!aAcces()){alert('Pas d\'accès à proart (Tailscale ou jeton).');return;}
   audioPret(); ath.occupe=true;
   const agent=$('athAgent').checked, t0=performance.now();
   const moi=bulle('moi',texte||(audio?'🎙 …':'')); if(ath.photo)metaBulle(moi,'📷 photo jointe');
@@ -533,18 +594,27 @@ function suivreAnnonces(){
 $('btnMicro').onclick=async()=>{
   audioPret();
   if(ath.rec&&ath.rec.state==='recording'){ath.rec.stop();return;}
-  if(!jeton()){alert('Jeton ProArt manquant (carte « Envoyer vers ProArt »).');return;}
+  if(!aAcces()){alert('Pas d\'accès à proart (Tailscale ou jeton).');return;}
   prechauffer();
   try{
+    try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch(e){}
     const flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
     const type=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))||'';
     ath.rec=new MediaRecorder(flux,type?{mimeType:type}:{}); ath.morceaux=[];
     ath.rec.ondataavailable=e=>{if(e.data.size)ath.morceaux.push(e.data);};
-    ath.rec.onstop=()=>{flux.getTracks().forEach(t=>t.stop());$('btnMicro').classList.remove('rec');$('btnMicro').textContent='🎙 Parler';
+    ath.rec.onstop=()=>{flux.getTracks().forEach(t=>t.stop());try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}$('btnMicro').classList.remove('rec');$('btnMicro').textContent='🎙 Parler';
       const blob=new Blob(ath.morceaux,{type:ath.rec.mimeType||'audio/webm'});
       if(blob.size>2000)parler({audio:blob,nomAudio:'parole.'+((ath.rec.mimeType||'').includes('mp4')?'m4a':(ath.rec.mimeType||'').includes('ogg')?'ogg':'webm'),texte:$('athTexte').value.trim()});
       $('athTexte').value='';};
     ath.rec.start(); $('btnMicro').classList.add('rec'); $('btnMicro').textContent='⏹ Envoyer';
+    // Un seul geste : l'envoi part tout seul après ~1,2 s de silence quand tu as parlé.
+    try{const src=ath.ctx.createMediaStreamSource(flux),an=ath.ctx.createAnalyser();an.fftSize=1024;src.connect(an);
+      const buf=new Float32Array(an.fftSize);let parle=false,calme=0,t0=Date.now();
+      const tic=setInterval(()=>{if(!ath.rec||ath.rec.state!=='recording'){clearInterval(tic);return;}
+        an.getFloatTimeDomainData(buf);let e=0;for(const v of buf)e+=v*v;const rms=Math.sqrt(e/buf.length);
+        if(rms>0.03){parle=true;calme=0;}else if(parle){calme+=100;}
+        if((parle&&calme>=1200)||Date.now()-t0>120000){clearInterval(tic);ath.rec.stop();}},100);
+    }catch(e){}
   }catch(err){alert('Micro indisponible : '+err.message);}
 };
 $('btnAthEnvoyer').onclick=()=>{const t=$('athTexte').value.trim();if(!t&&!ath.photo)return;
@@ -556,36 +626,65 @@ $('athPhoto').onchange=()=>{const f=$('athPhoto').files[0];$('athPhoto').value='
   const z=$('photoJointe');z.style.display='block';z.textContent='📷 '+f.name+' ('+fmt(f.size)+') jointe au prochain message — parle ou écris ta demande';prechauffer();};
 $('btnOublier').onclick=async()=>{try{await api('POST','/api/athena/oublier',JSON.stringify({session:ath.session}),{'Content-Type':'application/json'});}catch(e){}
   ath.session=crypto.randomUUID?crypto.randomUUID():String(Date.now());localStorage.setItem('w610Session',ath.session);$('conv').innerHTML='';};
-if(jeton())prechauffer();
 
-// ---- Récupération par proart lui-même (Bluetooth + Wi-Fi de proart) ----
-let suiviProart=null;
+// ---- Récupération des médias par proart (son Bluetooth + son Wi-Fi) ----
 async function proartRecuperer(lister){
-  if(!jeton()){alert('Jeton ProArt manquant.');return;}
-  if(device?.gatt?.connected){log('Déconnexion du téléphone : proart prend les lunettes en Bluetooth.','log-sys');device.gatt.disconnect();await dormir(1500);}
-  const {code,j}=await api('POST','/api/lunettes/recuperer',JSON.stringify({lister}),{'Content-Type':'application/json'});
-  if(code!==200){$('proartEtat').textContent='⚠ '+(j.erreur||('HTTP '+code));return;}
-  $('proartEtat').textContent='proart cherche les lunettes…';
-  clearInterval(suiviProart);
-  suiviProart=setInterval(async()=>{
-    try{const {code,j}=await api('GET','/api/lunettes/etat');if(code!==200)return;
-      const l=(j.journal||[]).slice(-6).join('\n');
-      $('proartEtat').textContent=l+(j.liste&&lister?'\nSur les lunettes : '+j.liste.join(', '):'');
-      if(!j.en_cours&&j.fini){clearInterval(suiviProart);
-        if(j.ok&&!lister)log('Récupéré par proart : '+(j.fichiers||[]).length+' fichier(s)','log-ok');
-        if(!j.ok)log('Récupération par proart : '+j.erreur,'log-warn');}
-    }catch(e){}
-  },2000);
+  if(!aAcces()){alert('Pas d\'accès à proart.');return;}
+  if(!relaisMode&&device?.gatt?.connected){log('Le téléphone rend les lunettes : proart les prend en Bluetooth.','log-sys');device.gatt.disconnect();await dormir(1500);}
+  mediasVu=false; suivreFlux();
+  const {code,j}=await api('POST','/api/ble/medias',JSON.stringify({lister}),{'Content-Type':'application/json'});
+  $('proartEtat').textContent=code===200?'proart prend les lunettes…':'⚠ '+(j.erreur||('HTTP '+code));
 }
 $('btnProartRecup').onclick=()=>proartRecuperer(false);
 $('btnProartListe').onclick=()=>proartRecuperer(true);
 
-if(!navigator.bluetooth){
-  $('state').textContent='Web Bluetooth indisponible — ouvre dans Chrome/Edge';
-  log('navigator.bluetooth absent : utilise Chrome ou Edge (desktop ou Android), en https:// ou file://.','log-warn');
-}else{
-  log('Prêt. Clique « Connecter les lunettes » (lunettes allumées, non appairées comme casque).','log-ok');
+// ---- Ce que voient les lunettes (vignette Bluetooth par proart) -> ATHENA ----
+$('btnAthLunettes').onclick=async()=>{
+  audioPret();
+  if(!aAcces()){alert('Pas d\'accès à proart.');return;}
+  if(!relaisMode&&device?.gatt?.connected){device.gatt.disconnect();await dormir(1500);}
+  $('athEtat').textContent='👓 les lunettes prennent la photo…';const t0=performance.now();
+  const {code,j}=await api('POST','/api/ble/vignette','{}',{'Content-Type':'application/json'});
+  if(code!==200){$('athEtat').textContent='⚠ '+(j.erreur||('HTTP '+code));return;}
+  ath.photo=new Blob([Uint8Array.from(atob(j.jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+  const z=$('photoJointe');z.style.display='block';z.textContent='👓 vue des lunettes jointe ('+((performance.now()-t0)/1000).toFixed(1)+' s) — parle ou écris ta demande';
+  $('athEtat').textContent='';
+  const t=$('athTexte').value.trim(); if(t){$('athTexte').value='';parler({texte:t});}
+};
+
+// ---- Galerie des médias rangés sur proart ----
+async function blobAuth(url){const r=await fetch(url,{headers:{'Authorization':'Bearer '+jeton()}});if(!r.ok)throw new Error('HTTP '+r.status);return URL.createObjectURL(await r.blob());}
+async function chargerGalerie(){
+  if(!backend||!aAcces())return;
+  try{const {code,j}=await api('GET','/api/medias/liste?n=60');if(code!==200)return;
+    const g=$('galerie');g.innerHTML='';$('galerieEtat').textContent=j.medias.length+' récent(s)';
+    for(const m of j.medias){const d=document.createElement('div');d.className='tuile';const nom=m.path.split('/').pop();
+      d.innerHTML='<span></span>';d.querySelector('span').textContent=(m.type==='videos'?'▶ ':m.type==='audio'?'♪ ':'')+nom;
+      if(m.type!=='audio')blobAuth('/api/medias/vignette?p='+encodeURIComponent(m.path)).then(u=>{const i=document.createElement('img');i.src=u;d.prepend(i);}).catch(()=>{});
+      d.onclick=()=>ouvrirMedia(m);g.appendChild(d);}
+  }catch(e){}
 }
+async function ouvrirMedia(m){
+  const url='/api/medias/fichier?p='+encodeURIComponent(m.path), v=$('visionCorps');v.innerHTML='chargement…';$('visionneuse').classList.add('show');
+  const src=identite&&!jeton()?url:await blobAuth(url);   // par Tailscale le navigateur lit en direct (vidéo en continu)
+  v.innerHTML='';const el=document.createElement(m.type==='photos'?'img':m.type==='videos'?'video':'audio');
+  el.src=src;if(m.type!=='photos'){el.controls=true;el.playsInline=true;}v.appendChild(el);
+}
+$('btnFermerVision').onclick=()=>{$('visionneuse').classList.remove('show');$('visionCorps').innerHTML='';};
+$('btnGalerie').onclick=chargerGalerie;
+
+// ---- Démarrage : serveur proart présent ? (absent sur GitHub Pages : ses cartes sont cachées) ----
+(async()=>{
+  try{const r=await fetch('/api/sante',{cache:'no-store'});backend=r.ok;if(r.ok)identite=!!(await r.json()).identite;}catch(e){backend=false;}
+  if(!backend)for(const id of ['carteAthena','carteEnvoi','carteGalerie','blocProart','btnAthLunettes','portee'])if($(id))$(id).style.display='none';
+  relaisMode=backend&&!navigator.bluetooth;
+  if(backend){await testerJeton();if(aAcces()){prechauffer();chargerGalerie();}}
+  if(relaisMode){$('state').textContent='Relais proart';$('btnConnect').disabled=false;
+    log('Pas de Bluetooth web dans ce navigateur : les boutons passent par proart (lunettes à portée de proart). Dehors : ouvre la page dans Bluefy.','log-ok');}
+  else if(!navigator.bluetooth){$('state').textContent='Bluetooth web indisponible';
+    log('Bluetooth web absent : sur iPhone, ouvre cette page dans Bluefy ; sur Android, dans Chrome.','log-warn');}
+  else log('Prêt. Clique « Connecter les lunettes » (lunettes allumées, non appairées comme casque).','log-ok');
+})();
 </script>
 <script>if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js');</script>
 </body>
