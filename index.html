@@ -97,6 +97,7 @@
     <div id="photoJointe" class="sub" style="display:none;margin:8px 0"></div>
     <div class="row" style="margin-top:10px">
       <button id="btnMicro" class="primary micro">🎙 Parler</button>
+      <button id="btnConv" class="micro" title="Conversation continue : parle quand tu veux, coupe-la en parlant">🗣 Conversation</button>
       <input id="athPhoto" type="file" accept="image/*" hidden>
       <button id="btnAthPhoto">📷 Photo</button>
       <button id="btnAthLunettes" title="Photo prise par les lunettes, envoyée en Bluetooth">👓 Regarde</button>
@@ -734,10 +735,75 @@ async function visBoucle(){
 }
 $('btnVision').onclick=()=>{audioPret();vis.actif?visArreter():visDemarrer();};
 
+// ---- Conversation continue : la chaîne des appels d'ATHENA (écoute continue, fin de phrase côté serveur, coupure en parlant,
+// voix en flux). WebSocket /api/conversation : micro en PCM 16 bits mono 16 kHz, voix d'ATHENA dans le même format. ----
+const cv={ws:null,ctx:null,src:null,proc:null,flux:null,fin:0,sources:[],elle:null,rep:''};
+function cvVider(){for(const s of cv.sources){try{s.stop();}catch(e){}}cv.sources=[];cv.fin=0;}
+function cvStop(){
+  const ws=cv.ws;cv.ws=null;
+  try{if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:'fin'}));}catch(e){}
+  try{if(ws)ws.close();}catch(e){}
+  try{if(cv.proc)cv.proc.disconnect();if(cv.src)cv.src.disconnect();}catch(e){}
+  if(cv.flux)cv.flux.getTracks().forEach(t=>t.stop());cv.flux=null;cvVider();
+  $('btnConv').classList.remove('rec');$('btnConv').textContent='🗣 Conversation';
+  try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
+  try{muApresTour();}catch(e){}
+}
+function cvJouer(buf){
+  const pcm=new Int16Array(buf);if(!pcm.length)return;
+  const f=new Float32Array(pcm.length);for(let i=0;i<pcm.length;i++)f[i]=pcm[i]/32768;
+  const b=cv.ctx.createBuffer(1,f.length,16000);b.copyToChannel(f,0);
+  const s=cv.ctx.createBufferSource();s.buffer=b;s.connect(cv.ctx.destination);
+  const t=Math.max(cv.ctx.currentTime+0.03,cv.fin);s.start(t);cv.fin=t+b.duration;cv.sources.push(s);
+  s.onended=()=>{cv.sources=cv.sources.filter(x=>x!==s);};
+}
+async function cvDemarrer(){
+  if(!aAcces()){alert('Pas d\'accès à proart (Tailscale ou jeton).');return;}
+  try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch(e){}
+  cv.flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  if(!cv.ctx){try{cv.ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000});}catch(e){cv.ctx=new (window.AudioContext||window.webkitAudioContext)();}}
+  if(cv.ctx.state==='suspended')await cv.ctx.resume();
+  const q='?session='+encodeURIComponent(ath.session)+(jeton()?'&jeton='+encodeURIComponent(jeton()):'');
+  const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/conversation'+q);
+  ws.binaryType='arraybuffer';cv.ws=ws;
+  ws.onopen=()=>{
+    ws.send(JSON.stringify({t:'etat',etat:etatPourAthena()}));
+    cv.src=cv.ctx.createMediaStreamSource(cv.flux);cv.proc=cv.ctx.createScriptProcessor(1024,1,1);
+    const r=cv.ctx.sampleRate/16000;
+    cv.proc.onaudioprocess=ev=>{
+      if(cv.ws!==ws||ws.readyState!==1)return;
+      const x=ev.inputBuffer.getChannelData(0),n=Math.floor(x.length/r),o=new Int16Array(n);
+      for(let i=0;i<n;i++){const v=x[Math.floor(i*r)];o[i]=Math.max(-1,Math.min(1,v))*32767;}
+      ws.send(o.buffer);
+    };
+    cv.src.connect(cv.proc);cv.proc.connect(cv.ctx.destination);   // un ScriptProcessor ne tourne que branché (il rend du silence)
+  };
+  ws.onmessage=m=>{if(typeof m.data!=='string'){cvJouer(m.data);return;}cvEvenement(JSON.parse(m.data));};
+  ws.onclose=()=>{if(cv.ws===ws)cvStop();};
+  $('btnConv').classList.add('rec');$('btnConv').textContent='⏹ Raccrocher';
+  try{muBaisser();}catch(e){}
+}
+function cvEvenement(e){
+  if(e.t==='ligne'){
+    if(e.qui==='lui'){bulle('moi',e.texte);cv.elle=null;}
+    else if(e.qui==='ia'){if(!cv.elle){cv.elle=bulle('elle',e.texte);cv.rep=e.texte;}else{cv.rep+=' '+e.texte;texteBulle(cv.elle,cv.rep);}
+      if(e.delai_s!=null)metaBulle(cv.elle,'conversation · '+e.delai_s.toFixed(1)+' s');}}
+  else if(e.t==='evenement'&&e.type==='coupe_par_lui'){cvVider();}
+  else if(e.t==='erreur'){bulle('elle','⚠ '+e.texte);}
+  else if(e.t==='outil'){$('athEtat').textContent='⚙ '+e.nom;if(e.nom==='demander_athena')suivreAnnonces();}
+  else if(e.t==='musique'){muPreparer(e.pistes,e.quoi);}
+  else if(e.t==='controle'){muControle(e.action,e.niveau);}
+  else if(e.t==='lunettes'){lunettesAction(e.action);}
+  else if(e.t==='vision'){if(e.consigne){$('visConsigne').value=e.consigne;visDemarrer();}else visArreter();}
+  else if(e.t==='regarder'){vignetteDirecte().then(b=>{if(b){ath.photo=b;parler({texte:'Qu\'est-ce que je vois ?'});}else bulle('elle','⚠ pas d\'image reçue des lunettes');});}
+  else if(e.t==='fin'){cvStop();}
+}
+$('btnConv').onclick=()=>{if(cv.ws)cvStop();else cvDemarrer().catch(err=>{alert('Conversation : '+err.message);cvStop();});};
+
 // ---- Boutons des lunettes : IA = parler à ATHENA ; capture = photo/vidéo des lunettes ; côtés = musique (touches du casque) ----
 function boutonIA(debut){
   if(debut){
-    if(ath.occupe||(ath.rec&&ath.rec.state==='recording'))return;
+    if(cv.ws||ath.occupe||(ath.rec&&ath.rec.state==='recording'))return;   // en conversation, elle écoute déjà
     if(!aAcces()){log('Bouton IA : pas d\'accès à proart.','log-warn');return;}
     log('Bouton IA des lunettes : ATHENA écoute.','log-ok'); ath.parBouton=true; $('btnMicro').onclick();
   }else if(ath.parBouton&&ath.rec&&ath.rec.state==='recording'){ath.parBouton=false;ath.rec.stop();}
