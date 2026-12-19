@@ -51,6 +51,21 @@
     border-radius:8px;padding:10px;margin-top:8px;display:none}
   .wifi.show{display:block}
   code{background:#070b0f;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12px}
+  input[type=password]{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px}
+  .up{padding:8px 0;border-bottom:1px dashed var(--line);font-size:13px}
+  .up:last-child{border-bottom:0}
+  .up .nom{display:flex;justify-content:space-between;gap:8px;word-break:break-all}
+  .up .barre{height:6px;background:var(--panel2);border-radius:4px;margin-top:6px;overflow:hidden}
+  .up .barre i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+  .up.ok .barre i{background:var(--ok)} .up.err .nom span{color:var(--bad)}
+  #conv{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+  .bulle{padding:9px 12px;border-radius:12px;font-size:14.5px;line-height:1.45;max-width:92%;white-space:pre-wrap;word-break:break-word}
+  .bulle.moi{align-self:flex-end;background:#12303a;border:1px solid #1f4d5a}
+  .bulle.elle{align-self:flex-start;background:var(--panel2);border:1px solid var(--line)}
+  .bulle .meta{display:block;font-size:11px;color:var(--dim);margin-top:4px}
+  .micro.rec{background:var(--bad);color:#fff;animation:pulse 1s infinite}
+  @keyframes pulse{50%{opacity:.6}}
+  input[type=text]{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px}
   footer{max-width:1100px;margin:0 auto;padding:0 20px 30px;color:var(--dim);font-size:12px}
 </style>
 </head>
@@ -65,6 +80,23 @@
 </header>
 
 <main>
+  <section class="card" id="carteAthena" style="grid-column:1/-1">
+    <h2>ATHENA</h2>
+    <div id="conv"></div>
+    <div id="photoJointe" class="sub" style="display:none;margin:8px 0"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnMicro" class="primary micro">🎙 Parler</button>
+      <input id="athPhoto" type="file" accept="image/*" hidden>
+      <button id="btnAthPhoto">📷 Photo</button>
+      <label class="sub" style="display:flex;gap:6px;align-items:center"><input id="athAgent" type="checkbox"> Agent</label>
+      <button id="btnOublier">Nouvelle conversation</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="athTexte" type="text" placeholder="Écrire à ATHENA…" autocomplete="off" style="flex:1;min-width:160px">
+      <button id="btnAthEnvoyer">Envoyer</button>
+    </div>
+    <div id="athEtat" class="sub" style="margin-top:8px"></div>
+  </section>
   <section class="card">
     <h2>État de l'appareil</h2>
     <div class="grid3" style="margin-bottom:12px">
@@ -124,8 +156,8 @@
     </div>
     <div id="wifiBox" class="wifi"></div>
     <div class="note">Le navigateur peut <b>allumer</b> le Wi-Fi des lunettes et lire ses identifiants, mais il ne peut pas
-      faire rejoindre ce réseau au PC. Le <b>téléchargement des médias</b> passe donc par
-      l'assistant local (<code>recuperer_medias.py</code> / <code>lunettes_ctl.py</code>), pas par le navigateur.</div>
+      faire rejoindre ce réseau au téléphone ou au PC. Pour ProArt : récupérer d'abord les médias dans la galerie du téléphone,
+      puis « Envoyer vers ProArt » plus bas.</div>
     <h2 style="margin-top:18px">Flux live (RTSP)</h2>
     <div class="row">
       <button id="btnLiveOn" disabled>▶ Démarrer le live</button>
@@ -135,6 +167,22 @@
       (flux <code>rtsp://&lt;ip&gt;:8554/ch0</code> dans VLC), mais <b>pas par un PC Windows</b> en Wi-Fi normal
       (testé : <code>wifi_ap</code>+live = refusé ; live seul = P2P non joignable). Le Bluetooth ne fait que
       démarrer/arrêter le live (+ heartbeat 5 s) ; la vidéo passe par le Wi-Fi, pas le BT.</div>
+  </section>
+
+  <section class="card">
+    <h2>Envoyer vers ProArt</h2>
+    <div class="row">
+      <input id="upJeton" type="password" placeholder="Jeton ProArt" autocomplete="off" style="flex:1;min-width:160px">
+      <button id="btnJeton">Enregistrer</button>
+      <span id="upJetonEtat" class="pill">–</span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="upFichiers" type="file" multiple accept="image/*,video/*,audio/*" hidden>
+      <button id="btnChoisir">Choisir photos / vidéos / sons</button>
+      <button id="btnEnvoyer" class="primary" disabled>⬆ Envoyer vers ProArt</button>
+      <button id="btnStop" class="danger" disabled>Pause</button>
+    </div>
+    <div id="upListe" style="margin-top:10px"></div>
   </section>
 
   <section class="card">
@@ -325,6 +373,185 @@ $('btnWearOff').onclick =()=>send(0x46,[0x02,0x00],'détection port OFF');
 $('btnWearOn').onclick  =()=>send(0x46,[0x02,0x01],'détection port ON');
 $('btnDur').onclick     =()=>{const s=+$('selDur').value,a=+$('selAngle').value;ctl([0x02,0x02,a&0xFF,s&0xFF,(s>>8)&0xFF],`durée=${s}s angle=${a}`);};
 $('btnClear').onclick   =()=>$('log').innerHTML='';
+
+// ---- envoi des médias vers ProArt (morceaux de 8 Mo, reprise automatique) ----
+// Le jeton reste dans ce téléphone (localStorage) ; il peut arriver par un lien …/#jeton=xxx, retiré de l'adresse aussitôt.
+(function(){
+  const m=location.hash.match(/jeton=([\w-]+)/);
+  if(m){localStorage.setItem('w610Jeton',m[1]);history.replaceState(null,'',location.pathname+location.search);}
+})();
+const jeton=()=>localStorage.getItem('w610Jeton')||'';
+const fmt=n=>n>=1e9?(n/1e9).toFixed(2)+' Go':n>=1e6?(n/1e6).toFixed(1)+' Mo':Math.ceil(n/1e3)+' ko';
+const dormir=ms=>new Promise(r=>setTimeout(r,ms));
+let aEnvoyer=[], enCours=false, pause=false, verrouEcran=null;
+
+async function api(methode,chemin,corps,entetes={}){
+  const r=await fetch(chemin,{method:methode,body:corps,cache:'no-store',
+    headers:{'Authorization':'Bearer '+jeton(),...entetes}});
+  let j={};try{j=await r.json();}catch(e){}
+  return {code:r.status,j};
+}
+async function testerJeton(){
+  const e=$('upJetonEtat');
+  if(!jeton()){e.textContent='aucun jeton';return false;}
+  try{const {code}=await api('GET','/api/ping');e.textContent=code===200?'jeton OK':(code===401?'jeton refusé':'erreur '+code);return code===200;}
+  catch(err){e.textContent='ProArt injoignable';return false;}
+}
+$('upJeton').value=jeton()?'••••••••':'';
+$('btnJeton').onclick=()=>{const v=$('upJeton').value.trim();if(v&&!v.startsWith('•'))localStorage.setItem('w610Jeton',v);$('upJeton').value=jeton()?'••••••••':'';testerJeton();};
+$('btnChoisir').onclick=()=>$('upFichiers').click();
+$('upFichiers').onchange=()=>{
+  for(const f of $('upFichiers').files){
+    if(aEnvoyer.some(x=>x.f.name===f.name&&x.f.size===f.size&&x.f.lastModified===f.lastModified))continue;
+    const el=document.createElement('div');el.className='up';
+    el.innerHTML='<div class="nom"><b></b><span>en attente</span></div><div class="barre"><i></i></div>';
+    el.querySelector('b').textContent=f.name+' · '+fmt(f.size);
+    $('upListe').appendChild(el);aEnvoyer.push({f,el,fini:false});
+  }
+  $('upFichiers').value='';$('btnEnvoyer').disabled=!aEnvoyer.some(x=>!x.fini);
+};
+$('btnStop').onclick=()=>{pause=true;$('btnStop').disabled=true;};
+
+function etat(x,txt,part,cls){x.el.querySelector('span').textContent=txt;
+  if(part!=null)x.el.querySelector('i').style.width=(100*part).toFixed(1)+'%';
+  x.el.className='up'+(cls?' '+cls:'');}
+
+// Envoie un fichier jusqu'à la confirmation de ProArt. Réessaie tout seul (réseau mobile) ; ne s'arrête que sur Pause,
+// sur un jeton refusé ou un fichier refusé. Le fichier reste dans le téléphone dans tous les cas.
+async function envoyerUn(x){
+  const f=x.f;let essai=0;
+  while(!pause){
+    try{
+      let {code,j}=await api('POST','/api/upload',JSON.stringify({name:f.name,size:f.size,type:f.type,lastModified:f.lastModified}),{'Content-Type':'application/json'});
+      if(code===401){etat(x,'jeton refusé',null,'err');return false;}
+      if(code===415||code===400||code===507){etat(x,j.erreur||('refus '+code),null,'err');return false;}
+      if(code!==200)throw new Error('HTTP '+code);
+      const id=j.id;let recu=j.received, t0=Date.now(), r0=recu;
+      while(!j.done){
+        if(pause)return false;
+        const fin=Math.min(recu+(j.chunk||8388608),f.size);
+        ({code,j}=await api('PUT','/api/upload/'+id,f.slice(recu,fin),{'X-Offset':String(recu),'Content-Type':'application/octet-stream'}));
+        if(code===409||code===400){if(j.received==null)throw new Error('HTTP '+code);}
+        else if(code===401){etat(x,'jeton refusé',null,'err');return false;}
+        else if(code!==200)throw new Error('HTTP '+code);
+        recu=j.received;essai=0;
+        const s=(Date.now()-t0)/1000, debit=s>0?(recu-r0)/s:0;
+        etat(x,fmt(recu)+' / '+fmt(f.size)+(debit?' · '+fmt(debit)+'/s':''),recu/f.size);
+      }
+      etat(x,'✔ sur ProArt : '+j.path,1,'ok');log('Envoyé vers ProArt : '+j.path,'log-ok');return true;
+    }catch(err){
+      essai++;const attente=Math.min(60,2**Math.min(essai,6));
+      etat(x,'coupure ('+err.message+'), nouvel essai dans '+attente+' s');
+      for(let i=0;i<attente*10&&!pause;i++)await dormir(100);
+    }
+  }
+  return false;
+}
+$('btnEnvoyer').onclick=async()=>{
+  if(enCours)return;
+  if(!(await testerJeton())){alert('Jeton ProArt manquant ou refusé.');return;}
+  enCours=true;pause=false;$('btnEnvoyer').disabled=true;$('btnStop').disabled=false;
+  try{verrouEcran=await navigator.wakeLock?.request('screen');}catch(e){}
+  for(const x of aEnvoyer){if(x.fini||pause)continue;x.fini=await envoyerUn(x);}
+  try{await verrouEcran?.release();}catch(e){}
+  enCours=false;$('btnStop').disabled=true;
+  if(pause)aEnvoyer.filter(x=>!x.fini).forEach(x=>etat(x,'en pause'));
+  $('btnEnvoyer').disabled=!aEnvoyer.some(x=>!x.fini);
+};
+window.addEventListener('beforeunload',e=>{if(enCours){e.preventDefault();e.returnValue='';}});
+if(jeton())testerJeton();
+
+// ---- ATHENA : parler (voix ou texte, avec photo) et l'entendre (voix de la narratrice) ----
+const ath={session:localStorage.getItem('w610Session')||(crypto.randomUUID?crypto.randomUUID():String(Date.now())),
+  photo:null,rec:null,morceaux:[],ctx:null,fin:0,annonce:0,suivi:null,occupe:false};
+localStorage.setItem('w610Session',ath.session);
+function bulle(cls,txt){const b=document.createElement('div');b.className='bulle '+cls;b.appendChild(document.createTextNode(txt));
+  const m=document.createElement('span');m.className='meta';b.appendChild(m);$('conv').appendChild(b);$('conv').scrollTop=1e9;return b;}
+function texteBulle(b,txt){b.firstChild.nodeValue=txt;$('conv').scrollTop=1e9;}
+function metaBulle(b,txt){b.querySelector('.meta').textContent=txt;}
+function audioPret(){if(!ath.ctx){ath.ctx=new (window.AudioContext||window.webkitAudioContext)();}if(ath.ctx.state==='suspended')ath.ctx.resume();}
+async function jouer(b64){
+  audioPret();
+  const oct=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)).buffer;
+  const buf=await ath.ctx.decodeAudioData(oct);
+  const src=ath.ctx.createBufferSource();src.buffer=buf;src.connect(ath.ctx.destination);
+  const t=Math.max(ath.ctx.currentTime+0.05,ath.fin);src.start(t);ath.fin=t+buf.duration;
+}
+async function prechauffer(){try{await api('POST','/api/athena/prechauffer');}catch(e){}}
+async function parler({audio,nomAudio,texte}){
+  if(ath.occupe)return; if(!jeton()){alert('Jeton ProArt manquant (carte « Envoyer vers ProArt »).');return;}
+  audioPret(); ath.occupe=true;
+  const agent=$('athAgent').checked, t0=performance.now();
+  const moi=bulle('moi',texte||(audio?'🎙 …':'')); if(ath.photo)metaBulle(moi,'📷 photo jointe');
+  const elle=bulle('elle','…'); let rep='', premierSon=null;
+  const fd=new FormData(); fd.append('session',ath.session); fd.append('mode',agent?'agent':'rapide');
+  if(texte)fd.append('texte',texte); if(audio)fd.append('audio',audio,nomAudio||'parole.webm');
+  if(ath.photo&&!agent)fd.append('photo',ath.photo,'vu.jpg');
+  ath.photo=null; $('photoJointe').style.display='none';
+  $('athEtat').textContent=agent?'ATHENA (agent) travaille… souvent plusieurs minutes':'ATHENA réfléchit…';
+  try{
+    const r=await fetch('/api/athena',{method:'POST',body:fd,headers:{'Authorization':'Bearer '+jeton()}});
+    if(!r.ok){let j={};try{j=await r.json();}catch(e){} throw new Error(j.erreur||('HTTP '+r.status));}
+    const lect=r.body.getReader(), dec=new TextDecoder(); let reste='';
+    for(;;){
+      const {value,done}=await lect.read(); if(done)break;
+      reste+=dec.decode(value,{stream:true}); const lignes=reste.split('\n'); reste=lignes.pop();
+      for(const l of lignes){ if(!l.trim())continue; const e=JSON.parse(l);
+        if(e.t==='entendu'){texteBulle(moi,e.texte||'(rien entendu)');metaBulle(moi,(e.langue||'')+(moi.querySelector('.meta').textContent?' · 📷':''));}
+        else if(e.t==='mot'){rep+=e.d;texteBulle(elle,rep);}
+        else if(e.t==='voix'){if(premierSon===null){premierSon=(performance.now()-t0)/1000;}jouer(e.wav);}
+        else if(e.t==='photo'){log('Photo rangée sur ProArt : '+e.path,'log-ok');}
+        else if(e.t==='erreur'){texteBulle(elle,(rep?rep+'\n':'')+'⚠ '+e.texte);}
+        else if(e.t==='info'){$('athEtat').textContent=e.texte;}
+        else if(e.t==='fin'){ if(!rep&&e.texte)texteBulle(elle,e.texte);
+          const tot=(performance.now()-t0)/1000;
+          metaBulle(elle,(premierSon!==null?'1re phrase dite en '+premierSon.toFixed(1)+' s · ':'')+'fini en '+tot.toFixed(1)+' s'+(agent?' · agent':''));
+          $('athEtat').textContent='';
+          if(e.durees&&e.durees.suite_en_annonce)suivreAnnonces(); }
+      }
+    }
+  }catch(err){texteBulle(elle,'⚠ '+err.message);$('athEtat').textContent='';}
+  ath.occupe=false;
+}
+// Réponses tardives de l'agent : elles arrivent en annonces de ZEUS (porte voix).
+function suivreAnnonces(){
+  if(ath.suivi)return; ath.annonce=Date.now()/1000-5; const debut=Date.now();
+  ath.suivi=setInterval(async()=>{
+    if(Date.now()-debut>30*60*1000){clearInterval(ath.suivi);ath.suivi=null;return;}
+    try{const {code,j}=await api('GET','/api/athena/annonces?depuis='+ath.annonce);
+      if(code!==200)return;
+      for(const a of j.annonces){ath.annonce=Math.max(ath.annonce,a.horodatage+0.001);
+        const b=bulle('elle',a.texte);metaBulle(b,'agent · réponse arrivée');for(const s of a.sons)jouer(s.wav);}
+    }catch(e){}
+  },8000);
+}
+$('btnMicro').onclick=async()=>{
+  audioPret();
+  if(ath.rec&&ath.rec.state==='recording'){ath.rec.stop();return;}
+  if(!jeton()){alert('Jeton ProArt manquant (carte « Envoyer vers ProArt »).');return;}
+  prechauffer();
+  try{
+    const flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    const type=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+    ath.rec=new MediaRecorder(flux,type?{mimeType:type}:{}); ath.morceaux=[];
+    ath.rec.ondataavailable=e=>{if(e.data.size)ath.morceaux.push(e.data);};
+    ath.rec.onstop=()=>{flux.getTracks().forEach(t=>t.stop());$('btnMicro').classList.remove('rec');$('btnMicro').textContent='🎙 Parler';
+      const blob=new Blob(ath.morceaux,{type:ath.rec.mimeType||'audio/webm'});
+      if(blob.size>2000)parler({audio:blob,nomAudio:'parole.'+((ath.rec.mimeType||'').includes('mp4')?'m4a':(ath.rec.mimeType||'').includes('ogg')?'ogg':'webm'),texte:$('athTexte').value.trim()});
+      $('athTexte').value='';};
+    ath.rec.start(); $('btnMicro').classList.add('rec'); $('btnMicro').textContent='⏹ Envoyer';
+  }catch(err){alert('Micro indisponible : '+err.message);}
+};
+$('btnAthEnvoyer').onclick=()=>{const t=$('athTexte').value.trim();if(!t&&!ath.photo)return;
+  if($('athAgent').checked){alert('Le mode agent passe par la voix : appuie sur 🎙 Parler.');return;}
+  $('athTexte').value='';parler({texte:t});};
+$('athTexte').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnAthEnvoyer').click();});
+$('btnAthPhoto').onclick=()=>$('athPhoto').click();
+$('athPhoto').onchange=()=>{const f=$('athPhoto').files[0];$('athPhoto').value='';if(!f)return;ath.photo=f;
+  const z=$('photoJointe');z.style.display='block';z.textContent='📷 '+f.name+' ('+fmt(f.size)+') jointe au prochain message — parle ou écris ta demande';prechauffer();};
+$('btnOublier').onclick=async()=>{try{await api('POST','/api/athena/oublier',JSON.stringify({session:ath.session}),{'Content-Type':'application/json'});}catch(e){}
+  ath.session=crypto.randomUUID?crypto.randomUUID():String(Date.now());localStorage.setItem('w610Session',ath.session);$('conv').innerHTML='';};
+if(jeton())prechauffer();
 
 if(!navigator.bluetooth){
   $('state').textContent='Web Bluetooth indisponible — ouvre dans Chrome/Edge';
