@@ -763,10 +763,11 @@ async function cvDemarrer(){
   cv.flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
   if(!cv.ctx){try{cv.ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000});}catch(e){cv.ctx=new (window.AudioContext||window.webkitAudioContext)();}}
   if(cv.ctx.state==='suspended')await cv.ctx.resume();
-  const q='?session='+encodeURIComponent(ath.session)+(jeton()?'&jeton='+encodeURIComponent(jeton()):'');
+  const q='?session='+encodeURIComponent(ath.session);   // jamais le jeton dans l'URL : 1er message
   const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/conversation'+q);
   ws.binaryType='arraybuffer';cv.ws=ws;
   ws.onopen=()=>{
+    if(jeton())ws.send(JSON.stringify({t:'jeton',jeton:jeton()}));
     ws.send(JSON.stringify({t:'etat',etat:etatPourAthena()}));
     cv.src=cv.ctx.createMediaStreamSource(cv.flux);cv.proc=cv.ctx.createScriptProcessor(1024,1,1);
     const r=cv.ctx.sampleRate/16000;
