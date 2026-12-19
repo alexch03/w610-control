@@ -619,9 +619,10 @@ function suivreAnnonces(){
     try{const {code,j}=await api('GET','/api/athena/annonces?depuis='+ath.annonce);
       if(code!==200)return;
       for(const a of j.annonces){ath.annonce=Math.max(ath.annonce,a.horodatage+0.001);
-        const b=bulle('elle',a.texte);metaBulle(b,'agent · réponse arrivée');for(const s of a.sons)jouer(s.wav);}
+        if(a.texte){const b=bulle('elle',a.texte);metaBulle(b,'agent · réponse arrivée');}
+        for(const s of a.sons)jouer(s.wav);}
     }catch(e){}
-  },8000);
+  },1000);
 }
 $('btnMicro').onclick=async()=>{
   audioPret();
