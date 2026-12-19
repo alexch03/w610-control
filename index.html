@@ -104,6 +104,7 @@
       <button id="btnAthPhoto">📷 Photo</button>
       <button id="btnAthLunettes" title="Photo prise par les lunettes, envoyée en Bluetooth">👓 Regarde</button>
       <label class="sub" style="display:flex;gap:6px;align-items:center"><input id="athAgent" type="checkbox"> Agent</label>
+      <label class="sub" style="display:flex;gap:6px;align-items:center" title="Bouton IA : la voix vient du micro des lunettes (Opus en Bluetooth) au lieu du téléphone"><input id="micLunettes" type="checkbox" checked> Micro des lunettes</label>
       <button id="btnOublier">Nouvelle conversation</button>
     </div>
     <div class="row" style="margin-top:10px">
@@ -341,7 +342,7 @@ async function connect(){
 let hbTimer=null;
 function startHeartbeat(){stopHeartbeat();hbTimer=setInterval(()=>send(0x45,[0x04],'heartbeat live').catch(()=>{}),5000);}
 function stopHeartbeat(){if(hbTimer){clearInterval(hbTimer);hbTimer=null;}}
-function onDisconnect(){stopHeartbeat();setConnected(false);chNtf=chWr=server=null;rxBuf=new Uint8Array(0);rxExpect=0;log('Déconnecté.','log-warn');}
+function onDisconnect(){if(micL.mic)micL.mic.abort();$('btnMicro').classList.remove('rec');stopHeartbeat();setConnected(false);chNtf=chWr=server=null;rxBuf=new Uint8Array(0);rxExpect=0;log('Déconnecté.','log-warn');}
 async function disconnect(){
   if(relaisMode){stopHeartbeat();try{await api('POST','/api/ble/deconnecter','{}',{'Content-Type':'application/json'});}catch(e){} relaisConnecte=false;setConnected(false);return;}
   try{await ctl([0x02,0x01,0x09],'fin_transfert');}catch(e){} if(device?.gatt.connected)device.gatt.disconnect();}
@@ -394,7 +395,8 @@ function dec(bytes){try{return new TextDecoder().decode(bytes).replace(/\0+$/,''
 
 function packet(d){
   const cmd=d[1], p=d.subarray(6);
-  if(cmd===0x59)return;                      // audio micro, ignoré (la page écoute par le micro du téléphone / du casque)
+  if(cmd===0x59||cmd===0x73)micL.trame(cmd,p);   // micro des lunettes (Opus) + appui/relâché, pour w610-mic.js
+  if(cmd===0x59)return;
   if(cmd===0xFD){if(vg.actif&&p.length>=5)vg.morceau(u16(p,1),u16(p,3),p.slice(5));return;}   // morceaux de vignette
   log(`« ${cmd.toString(16).padStart(2,'0')} ${hex(p.subarray(0,32))}${p.length>32?' …':''}`,'log-rx');
 
@@ -810,7 +812,25 @@ $('btnTrad').onclick=()=>{if(cv.ws)cvStop();else cvDemarrer('traduction').catch(
 $('tradReglage').onchange=()=>{if(cv.ws&&cv.mode==='traduction')cv.ws.send(JSON.stringify({t:'reglage',reglage:$('tradReglage').value}));};
 
 // ---- Boutons des lunettes : IA = parler à ATHENA ; capture = photo/vidéo des lunettes ; côtés = musique (touches du casque) ----
+// Micro DES LUNETTES (w610-mic.js) : prise du bouton IA -> Ogg Opus -> /api/transcrire -> ATHENA (même chemin que le texte)
+const micL={mic:null,
+  pret(){if(!this.mic&&window.W610Mic){const M=window.W610Mic;this.mic=new M.MicCapture({
+      onStart:()=>{if(!micL.actif())return;$('btnMicro').classList.add('rec');log('🎙 Micro des lunettes : j\'écoute.','log-ok');},
+      onEnd:prise=>micL.fin(prise)});setInterval(()=>micL.mic&&micL.mic.tick(),200);}return this.mic;},
+  actif(){return $('micLunettes').checked&&!cv.ws;},
+  trame(cmd,p){const m=this.pret();if(m)m.handleFrame({cmd,payload:p.slice()});},
+  async fin(prise){
+    $('btnMicro').classList.remove('rec');
+    if(!this.actif()||prise.reason==='new press')return;
+    if(!prise.packets.length){log('Micro des lunettes : aucun son reçu ('+prise.reason+').','log-warn');return;}
+    log('Micro des lunettes : '+prise.seconds.toFixed(1)+' s ('+prise.reason+'), transcription…');
+    const fd=new FormData();fd.append('file',new Blob([window.W610Mic.opusPacketsToOgg(prise.packets)],{type:'audio/ogg'}),'question.ogg');
+    const r=await api('POST','/api/transcrire',fd);
+    if(r.code!==200){log('Transcription refusée ('+r.code+').','log-warn');return;}
+    if(!r.j.text){log('Prise muette : rien envoyé.','log-warn');return;}
+    parler({texte:r.j.text});}};
 function boutonIA(debut){
+  if(micL.actif()&&window.W610Mic)return;   // la voix vient du micro des lunettes (micL), pas du téléphone
   if(debut){
     if(cv.ws||ath.occupe||(ath.rec&&ath.rec.state==='recording'))return;   // en conversation, elle écoute déjà
     if(!aAcces()){log('Bouton IA : pas d\'accès à proart.','log-warn');return;}
@@ -919,6 +939,7 @@ $('btnGalerie').onclick=chargerGalerie;
   else log('Prêt. Clique « Connecter les lunettes » (lunettes allumées, non appairées comme casque).','log-ok');
 })();
 </script>
+<script type="module">import * as M from './w610-mic.js'; window.W610Mic=M;</script>
 <script>if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>
