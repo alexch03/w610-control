@@ -275,7 +275,7 @@ const u16=(p,i)=>p[i]|(p[i+1]<<8);
 
 async function send(cmd,payload,label){
   const f=frame(cmd,payload);
-  log(`» ${label} (${hex(payload)})`,'log-tx');
+  if(label)log(`» ${label} (${hex(payload)})`,'log-tx');
   if(relaisMode){
     const {code,j}=await api('POST','/api/ble/trame',JSON.stringify({cmd,p:hex(payload).replace(/ /g,'')}),{'Content-Type':'application/json'});
     if(code!==200)log('Relais proart : '+(j.erreur||('HTTP '+code)),'log-warn');
@@ -391,7 +391,8 @@ function dec(bytes){try{return new TextDecoder().decode(bytes).replace(/\0+$/,''
 
 function packet(d){
   const cmd=d[1], p=d.subarray(6);
-  if(cmd===0x59)return;                      // audio micro, ignoré
+  if(cmd===0x59)return;                      // audio micro, ignoré (la page écoute par le micro du téléphone / du casque)
+  if(cmd===0xFD){if(vg.actif&&p.length>=5)vg.morceau(u16(p,1),u16(p,3),p.slice(5));return;}   // morceaux de vignette
   log(`« ${cmd.toString(16).padStart(2,'0')} ${hex(p.subarray(0,32))}${p.length>32?' …':''}`,'log-rx');
 
   if(cmd===0x42 && p.length>=2){$('vBat').textContent=p[0]+' %'+(p[1]?' (en charge)':'');}
@@ -417,6 +418,9 @@ function packet(d){
     }
   }
   if(cmd===0x73){
+    if(p[0]===0x03&&p[1]===0x01)boutonIA(true);     // bouton IA des lunettes : début de parole
+    if(p[0]===0x0a&&p[1]===0x01)boutonIA(false);    // fin de parole
+    if(p[0]===0x02)vg.prete=true;                   // image prête (vignette)
     if(p[0]===0x01&&p.length>=7) setInv(u16(p,1),u16(p,3),u16(p,5));
     if(p[0]===0x05&&p.length>=3){$('vBat').textContent=p[1]+' %'+(p[2]?' (en charge)':'');}
     if(p[0]===0x0b&&p.length>=2){$('vTemp').textContent=p[1];}
@@ -592,6 +596,7 @@ async function parler({audio,nomAudio,texte}){
         else if(e.t==='musique'){muPreparer(e.pistes,e.quoi);}
         else if(e.t==='controle'){muControle(e.action,e.niveau);}
         else if(e.t==='lunettes'){lunettesAction(e.action);}
+        else if(e.t==='regarder'){ath.regarderApres=true;}
         else if(e.t==='vision'){if(e.consigne){$('visConsigne').value=e.consigne;visDemarrer();}else visArreter();}
         else if(e.t==='fin'){ if(!rep&&e.texte)texteBulle(elle,e.texte);
           const tot=(performance.now()-t0)/1000;
@@ -602,6 +607,9 @@ async function parler({audio,nomAudio,texte}){
     }
   }catch(err){texteBulle(elle,'⚠ '+err.message);$('athEtat').textContent='';}
   ath.occupe=false; muApresTour();
+  if(ath.regarderApres){ath.regarderApres=false;   // « regarde » à la voix, Bluetooth tenu par la page : photo ici puis la question
+    const q=moi.firstChild.nodeValue; const b=await vignetteDirecte();
+    if(b){ath.photo=b;parler({texte:q&&!q.startsWith('🎙')?q:'Qu\'est-ce que je vois ?'});}else bulle('elle','⚠ pas d\'image reçue des lunettes');}
 }
 // Réponses tardives de l'agent : elles arrivent en annonces de ZEUS (porte voix).
 function suivreAnnonces(){
@@ -626,7 +634,7 @@ $('btnMicro').onclick=async()=>{
     const type=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))||'';
     ath.rec=new MediaRecorder(flux,type?{mimeType:type}:{}); ath.morceaux=[];
     ath.rec.ondataavailable=e=>{if(e.data.size)ath.morceaux.push(e.data);};
-    ath.rec.onstop=()=>{flux.getTracks().forEach(t=>t.stop());try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}$('btnMicro').classList.remove('rec');$('btnMicro').textContent='🎙 Parler';
+    ath.rec.onstop=()=>{ath.parBouton=false;flux.getTracks().forEach(t=>t.stop());try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}$('btnMicro').classList.remove('rec');$('btnMicro').textContent='🎙 Parler';
       const blob=new Blob(ath.morceaux,{type:ath.rec.mimeType||'audio/webm'});
       if(blob.size>2000)parler({audio:blob,nomAudio:'parole.'+((ath.rec.mimeType||'').includes('mp4')?'m4a':(ath.rec.mimeType||'').includes('ogg')?'ogg':'webm'),texte:$('athTexte').value.trim()});
       $('athTexte').value='';};
@@ -725,6 +733,44 @@ async function visBoucle(){
 }
 $('btnVision').onclick=()=>{audioPret();vis.actif?visArreter():visDemarrer();};
 
+// ---- Boutons des lunettes : IA = parler à ATHENA ; capture = photo/vidéo des lunettes ; côtés = musique (touches du casque) ----
+function boutonIA(debut){
+  if(debut){
+    if(ath.occupe||(ath.rec&&ath.rec.state==='recording'))return;
+    if(!aAcces()){log('Bouton IA : pas d\'accès à proart.','log-warn');return;}
+    log('Bouton IA des lunettes : ATHENA écoute.','log-ok'); ath.parBouton=true; $('btnMicro').onclick();
+  }else if(ath.parBouton&&ath.rec&&ath.rec.state==='recording'){ath.parBouton=false;ath.rec.stop();}
+}
+// Vignette prise en direct (même échange que le relais de proart : 41 02 01 06 02 02 02, puis morceaux FD demandés un à un)
+const vg={actif:false,prete:false,recus:null,total:null,attente:null,
+  morceau(tot,idx,data){if(this.attente)this.attente({tot,idx,data});}};
+async function vignetteDirecte(){
+  if(vg.actif)return null; vg.actif=true; vg.prete=false; const recus={}; let total=null;
+  const attendre=ms=>new Promise(r=>{const t=setTimeout(()=>{vg.attente=null;r(null);},ms);vg.attente=m=>{clearTimeout(t);vg.attente=null;r(m);};});
+  try{
+    await ctl([0x02,0x01,0x06,0x02,0x02,0x02],'vignette');
+    const t0=Date.now(); while(!vg.prete&&Date.now()-t0<6000)await dormir(50); if(!vg.prete)return null;
+    await dormir(30); let prochain=0; await send(0xFD,[1,0,0],''); prochain=1; const debut=Date.now();
+    while(Date.now()-debut<12000){
+      const m=await attendre(600);
+      if(!m){const manq=[...Array(total||1).keys()].filter(i=>!(i in recus))[0]; if(manq===undefined||Date.now()-debut>8000)return null;
+        await send(0xFD,[1,manq&255,manq>>8],''); continue;}
+      if(m.tot===0){if(Date.now()-debut>2500)return null;await dormir(150);await send(0xFD,[1,0,0],'');continue;}
+      if(total===null)total=m.tot;
+      if(!(m.idx in recus)){recus[m.idx]=m.data; if(prochain<total){await send(0xFD,[1,prochain&255,prochain>>8],'');prochain++;}}
+      if(Object.keys(recus).length>=total){
+        const parts=[...Array(total).keys()].map(i=>recus[i]); let n=0; parts.forEach(x=>n+=x.length);
+        const j=new Uint8Array(n); let o=0; parts.forEach(x=>{j.set(x,o);o+=x.length;});
+        let d=0; for(let i=0;i<j.length-1;i++)if(j[i]===0xff&&j[i+1]===0xd8){d=i;break;}
+        log('Vignette des lunettes reçue en direct ('+(j.length-d)+' octets).','log-ok');
+        return new Blob([j.subarray(d)],{type:'image/jpeg'});
+      }
+    }
+    return null;
+  }catch(e){log('Vignette directe : '+e.message,'log-warn');return null;}
+  finally{vg.actif=false;vg.attente=null;}
+}
+
 // ---- Ce qu'ATHENA sait de l'appareil, et ses commandes aux lunettes ----
 function etatPourAthena(){const m=mu.liste[mu.i],v=id=>{const t=$(id).textContent;return t==='–'?'':t;};
   const c=[v('sPhotos')&&v('sPhotos')+' photos',v('sVideos')&&v('sVideos')+' vidéos',v('sAudios')&&v('sAudios')+' audios'].filter(Boolean).join(', ');
@@ -750,11 +796,14 @@ $('btnProartListe').onclick=()=>proartRecuperer(true);
 $('btnAthLunettes').onclick=async()=>{
   audioPret();
   if(!aAcces()){alert('Pas d\'accès à proart.');return;}
-  if(!relaisMode&&device?.gatt?.connected){device.gatt.disconnect();await dormir(1500);}
   $('athEtat').textContent='👓 les lunettes prennent la photo…';const t0=performance.now();
-  const {code,j}=await api('POST','/api/ble/vignette','{}',{'Content-Type':'application/json'});
-  if(code!==200){$('athEtat').textContent='⚠ '+(j.erreur||('HTTP '+code));return;}
-  ath.photo=new Blob([Uint8Array.from(atob(j.jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+  if(!relaisMode&&device?.gatt?.connected){   // Bluetooth tenu par la page (Bluefy, Android) : vignette en direct
+    const b=await vignetteDirecte(); if(!b){$('athEtat').textContent='⚠ pas d\'image reçue des lunettes';return;} ath.photo=b;
+  }else{
+    const {code,j}=await api('POST','/api/ble/vignette','{}',{'Content-Type':'application/json'});
+    if(code!==200){$('athEtat').textContent='⚠ '+(j.erreur||('HTTP '+code));return;}
+    ath.photo=new Blob([Uint8Array.from(atob(j.jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+  }
   const z=$('photoJointe');z.style.display='block';z.textContent='👓 vue des lunettes jointe ('+((performance.now()-t0)/1000).toFixed(1)+' s) — parle ou écris ta demande';
   $('athEtat').textContent='';
   const t=$('athTexte').value.trim(); if(t){$('athTexte').value='';parler({texte:t});}
