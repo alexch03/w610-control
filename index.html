@@ -817,12 +817,13 @@ const micL={mic:null,
   pret(){if(!this.mic&&window.W610Mic){const M=window.W610Mic;this.mic=new M.MicCapture({
       onStart:()=>{if(!micL.actif())return;$('btnMicro').classList.add('rec');log('🎙 Micro des lunettes : j\'écoute.','log-ok');},
       onEnd:prise=>micL.fin(prise)});setInterval(()=>micL.mic&&micL.mic.tick(),200);}return this.mic;},
-  actif(){return $('micLunettes').checked&&!cv.ws;},
-  trame(cmd,p){const m=this.pret();if(m)m.handleFrame({cmd,payload:p.slice()});},
+  sansSon:false,
+  actif(){return $('micLunettes').checked&&!cv.ws&&!relaisMode&&!this.sansSon;},
+  trame(cmd,p){if(cmd===0x59)this.sansSon=false;const m=this.pret();if(m)m.handleFrame({cmd,payload:p.slice()});},
   async fin(prise){
+    if(!this.actif()||prise.reason==='new press')return;   // micro du téléphone en cours : on ne touche pas à son voyant
     $('btnMicro').classList.remove('rec');
-    if(!this.actif()||prise.reason==='new press')return;
-    if(!prise.packets.length){log('Micro des lunettes : aucun son reçu ('+prise.reason+').','log-warn');return;}
+    if(!prise.packets.length){this.sansSon=true;log('Micro des lunettes : aucun son reçu ('+prise.reason+') ; le prochain appui prend le micro du téléphone.','log-warn');return;}
     log('Micro des lunettes : '+prise.seconds.toFixed(1)+' s ('+prise.reason+'), transcription…');
     const fd=new FormData();fd.append('file',new Blob([window.W610Mic.opusPacketsToOgg(prise.packets)],{type:'audio/ogg'}),'question.ogg');
     const r=await api('POST','/api/transcrire',fd);
