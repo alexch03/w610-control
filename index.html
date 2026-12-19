@@ -154,10 +154,15 @@
       <button id="btnApOn" disabled>Activer le point d'accès</button>
       <button id="btnApOff" class="danger" disabled>Fin du transfert</button>
     </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnProartRecup" class="primary">⬇ Récupérer via ProArt</button>
+      <button id="btnProartListe">Lister seulement</button>
+    </div>
+    <div id="proartEtat" class="sub" style="margin-top:6px;white-space:pre-wrap"></div>
     <div id="wifiBox" class="wifi"></div>
     <div class="note">Le navigateur peut <b>allumer</b> le Wi-Fi des lunettes et lire ses identifiants, mais il ne peut pas
-      faire rejoindre ce réseau au téléphone ou au PC. Pour ProArt : récupérer d'abord les médias dans la galerie du téléphone,
-      puis « Envoyer vers ProArt » plus bas.</div>
+      faire rejoindre ce réseau au téléphone ou au PC. « Récupérer via ProArt » : proart fait tout lui-même (son Bluetooth + son Wi-Fi), lunettes allumées
+      <b>près de proart</b>. Ailleurs : galerie du téléphone puis « Envoyer vers ProArt ».</div>
     <h2 style="margin-top:18px">Flux live (RTSP)</h2>
     <div class="row">
       <button id="btnLiveOn" disabled>▶ Démarrer le live</button>
@@ -552,6 +557,28 @@ $('athPhoto').onchange=()=>{const f=$('athPhoto').files[0];$('athPhoto').value='
 $('btnOublier').onclick=async()=>{try{await api('POST','/api/athena/oublier',JSON.stringify({session:ath.session}),{'Content-Type':'application/json'});}catch(e){}
   ath.session=crypto.randomUUID?crypto.randomUUID():String(Date.now());localStorage.setItem('w610Session',ath.session);$('conv').innerHTML='';};
 if(jeton())prechauffer();
+
+// ---- Récupération par proart lui-même (Bluetooth + Wi-Fi de proart) ----
+let suiviProart=null;
+async function proartRecuperer(lister){
+  if(!jeton()){alert('Jeton ProArt manquant.');return;}
+  if(device?.gatt?.connected){log('Déconnexion du téléphone : proart prend les lunettes en Bluetooth.','log-sys');device.gatt.disconnect();await dormir(1500);}
+  const {code,j}=await api('POST','/api/lunettes/recuperer',JSON.stringify({lister}),{'Content-Type':'application/json'});
+  if(code!==200){$('proartEtat').textContent='⚠ '+(j.erreur||('HTTP '+code));return;}
+  $('proartEtat').textContent='proart cherche les lunettes…';
+  clearInterval(suiviProart);
+  suiviProart=setInterval(async()=>{
+    try{const {code,j}=await api('GET','/api/lunettes/etat');if(code!==200)return;
+      const l=(j.journal||[]).slice(-6).join('\n');
+      $('proartEtat').textContent=l+(j.liste&&lister?'\nSur les lunettes : '+j.liste.join(', '):'');
+      if(!j.en_cours&&j.fini){clearInterval(suiviProart);
+        if(j.ok&&!lister)log('Récupéré par proart : '+(j.fichiers||[]).length+' fichier(s)','log-ok');
+        if(!j.ok)log('Récupération par proart : '+j.erreur,'log-warn');}
+    }catch(e){}
+  },2000);
+}
+$('btnProartRecup').onclick=()=>proartRecuperer(false);
+$('btnProartListe').onclick=()=>proartRecuperer(true);
 
 if(!navigator.bluetooth){
   $('state').textContent='Web Bluetooth indisponible — ouvre dans Chrome/Edge';
