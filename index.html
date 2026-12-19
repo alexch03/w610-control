@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W610 Control Center</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0b0f14">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#141b24; --panel2:#1c2631; --line:#263341;
+    --txt:#e6edf3; --dim:#8aa0b2; --accent:#2dd4bf; --accent2:#38bdf8;
+    --warn:#f59e0b; --bad:#ef4444; --ok:#22c55e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);}
+  header{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:linear-gradient(180deg,#121a23,#0b0f14)}
+  header h1{font-size:18px;margin:0;font-weight:650;letter-spacing:.3px}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px currentColor;color:var(--bad)}
+  .dot.on{background:var(--ok);color:var(--ok)}
+  .sub{color:var(--dim);font-size:12px}
+  main{max-width:1100px;margin:0 auto;padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:820px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:0 0 12px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button{appearance:none;border:1px solid var(--line);background:var(--panel2);color:var(--txt);
+    padding:10px 14px;border-radius:10px;font-size:14px;cursor:pointer;transition:.12s;font-weight:550}
+  button:hover:not(:disabled){border-color:var(--accent);transform:translateY(-1px)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#042027;border:0}
+  button.danger{border-color:#5b2630;color:#ffc9d1}
+  button.danger:hover:not(:disabled){border-color:var(--bad)}
+  select{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px}
+  .kv{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:14px}
+  .kv:last-child{border-bottom:0}
+  .kv b{color:var(--accent)}
+  .pill{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
+  #log{height:260px;overflow:auto;background:#070b0f;border:1px solid var(--line);border-radius:10px;padding:10px;
+    font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;white-space:pre-wrap}
+  .log-rx{color:#7dd3fc}.log-tx{color:#fcd34d}.log-sys{color:#9ca3af}.log-warn{color:#fca5a5}.log-ok{color:#86efac}
+  .note{font-size:12.5px;color:var(--dim);line-height:1.55;background:var(--panel2);border:1px solid var(--line);
+    border-left:3px solid var(--warn);border-radius:8px;padding:10px 12px;margin-top:4px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 6px}
+  .stat .n{font-size:22px;font-weight:700;color:var(--accent)}
+  .stat .l{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
+  .wifi{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:#070b0f;border:1px solid var(--line);
+    border-radius:8px;padding:10px;margin-top:8px;display:none}
+  .wifi.show{display:block}
+  code{background:#070b0f;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12px}
+  footer{max-width:1100px;margin:0 auto;padding:0 20px 30px;color:var(--dim);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <span id="dot" class="dot"></span>
+  <h1>W610 · Control Center</h1>
+  <span id="state" class="sub">Déconnecté</span>
+  <span style="flex:1"></span>
+  <button id="btnConnect" class="primary">Connecter les lunettes</button>
+  <button id="btnDisconnect" disabled>Déconnecter</button>
+</header>
+
+<main>
+  <section class="card">
+    <h2>État de l'appareil</h2>
+    <div class="grid3" style="margin-bottom:12px">
+      <div class="stat"><div class="n" id="sPhotos">–</div><div class="l">Photos</div></div>
+      <div class="stat"><div class="n" id="sVideos">–</div><div class="l">Vidéos</div></div>
+      <div class="stat"><div class="n" id="sAudios">–</div><div class="l">Audios</div></div>
+    </div>
+    <div class="kv"><span>Batterie</span><b id="vBat">–</b></div>
+    <div class="kv"><span>Capteur de charge (73&nbsp;0b)</span><b id="vTemp">–</b></div>
+    <div class="kv"><span>Firmware BT</span><b id="vFw">–</b></div>
+    <div class="kv"><span>Matériel</span><b id="vHw">–</b></div>
+    <div class="kv"><span>Firmware Wi-Fi/caméra</span><b id="vWfw">–</b></div>
+    <div class="row" style="margin-top:12px">
+      <button id="btnInfo" disabled>Lire infos</button>
+      <button id="btnBat" disabled>Batterie</button>
+      <button id="btnInv" disabled>Rafraîchir l'inventaire</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Capture</h2>
+    <div class="row">
+      <button id="btnPhoto" class="primary" disabled>📷 Photo</button>
+      <button id="btnVideoOn" disabled>⏺ Démarrer vidéo</button>
+      <button id="btnVideoOff" disabled>⏹ Arrêter vidéo</button>
+      <button id="btnFind" disabled>🔔 Trouver (bip/LED)</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnAiPhoto" disabled>🤖 Photo IA</button>
+      <button id="btnAudioOn" disabled>🎙 Démarrer audio</button>
+      <button id="btnAudioOff" disabled>⏹ Arrêter audio</button>
+    </div>
+    <h2 style="margin-top:18px">Durée max & angle</h2>
+    <div class="row">
+      <select id="selDur">
+        <option value="15">15 s</option>
+        <option value="30">30 s</option>
+        <option value="60">60 s</option>
+        <option value="180">3 min</option>
+        <option value="540">9 min</option>
+        <option value="720" selected>12 min</option>
+      </select>
+      <select id="selAngle" title="Champ angle (FOV)">
+        <option value="0">Angle 0</option>
+        <option value="1" selected>Angle 1</option>
+      </select>
+      <button id="btnDur" disabled>Appliquer</button>
+    </div>
+    <div class="note">La LED/flash d'enregistrement reste active (indicateur honnête de capture) : l'app ne la désactive pas.</div>
+  </section>
+
+  <section class="card">
+    <h2>Wi-Fi des lunettes (transfert)</h2>
+    <div class="row">
+      <button id="btnApOn" disabled>Activer le point d'accès</button>
+      <button id="btnApOff" class="danger" disabled>Fin du transfert</button>
+    </div>
+    <div id="wifiBox" class="wifi"></div>
+    <div class="note">Le navigateur peut <b>allumer</b> le Wi-Fi des lunettes et lire ses identifiants, mais il ne peut pas
+      faire rejoindre ce réseau au PC. Le <b>téléchargement des médias</b> passe donc par
+      l'assistant local (<code>recuperer_medias.py</code> / <code>lunettes_ctl.py</code>), pas par le navigateur.</div>
+    <h2 style="margin-top:18px">Flux live (RTSP)</h2>
+    <div class="row">
+      <button id="btnLiveOn" disabled>▶ Démarrer le live</button>
+      <button id="btnLiveOff" class="danger" disabled>■ Arrêter le live</button>
+    </div>
+    <div class="note">Le live se diffuse en <b>Wi-Fi Direct (P2P)</b> : joignable par un <b>téléphone</b>
+      (flux <code>rtsp://&lt;ip&gt;:8554/ch0</code> dans VLC), mais <b>pas par un PC Windows</b> en Wi-Fi normal
+      (testé : <code>wifi_ap</code>+live = refusé ; live seul = P2P non joignable). Le Bluetooth ne fait que
+      démarrer/arrêter le live (+ heartbeat 5 s) ; la vidéo passe par le Wi-Fi, pas le BT.</div>
+  </section>
+
+  <section class="card">
+    <h2>⚡ Économie batterie (always-on)</h2>
+    <div class="row">
+      <button id="btnVoiceOff" class="primary" disabled>🔇 Couper veille vocale « Hey Cyan »</button>
+      <button id="btnVoiceOn" disabled>Réactiver</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnWearOff" class="primary" disabled>🙈 Couper détection de port</button>
+      <button id="btnWearOn" disabled>Réactiver</button>
+    </div>
+    <div class="note">Le micro toujours à l'écoute (« Hey Cyan ») et la détection de port sont les
+      <b>plus gros consommateurs always-on</b>. Les couper = la vraie autonomie gagnée pour filmer.
+      (Veille vocale = cmd <code>0x44</code> · détection de port = cmd <code>0x46</code>, trames extraites du SDK vendeur.)</div>
+  </section>
+
+  <section class="card">
+    <h2>Journal BLE (décodé)</h2>
+    <div id="log"></div>
+    <div class="row" style="margin-top:10px"><button id="btnClear">Effacer</button></div>
+  </section>
+</main>
+
+<footer>
+  Communique directement avec le service de contrôle <code>de5bf728</code> des lunettes via Web Bluetooth.
+  Ouvre cette page dans <b>Chrome ou Edge</b> (desktop ou Android), lunettes allumées et <b>non appairées</b> comme casque.
+</footer>
+
+<script>
+const SVC   = 'de5bf728-d711-4e47-af26-65e3012a5dc7';
+const C_NTF = 'de5bf729-d711-4e47-af26-65e3012a5dc7';
+const C_WR  = 'de5bf72a-d711-4e47-af26-65e3012a5dc7';
+
+let device=null, server=null, chNtf=null, chWr=null;
+let rxBuf=new Uint8Array(0), rxExpect=0;
+
+const $=id=>document.getElementById(id);
+const hex=a=>Array.from(a,b=>b.toString(16).padStart(2,'0')).join(' ');
+function log(msg,cls='log-sys'){const el=$('log');const t=new Date().toLocaleTimeString();
+  el.innerHTML+=`<div class="${cls}">${t}  ${msg}</div>`;el.scrollTop=el.scrollHeight;}
+
+// CRC16/Modbus (poly 0xA001, init 0xFFFF) — identique à lunettes_ctl.py
+function crc16(bytes){let c=0xFFFF;for(const b of bytes){c^=b;for(let i=0;i<8;i++){c=(c&1)?((c>>1)^0xA001):(c>>1);}}return c&0xFFFF;}
+// Trame : BC | cmd | len(2 LE) | crc(2 LE) | payload
+function frame(cmd,p){p=Uint8Array.from(p);const n=p.length,cr=crc16(p);
+  return Uint8Array.from([0xBC,cmd,n&0xFF,(n>>8)&0xFF,cr&0xFF,(cr>>8)&0xFF,...p]);}
+const u16=(p,i)=>p[i]|(p[i+1]<<8);
+
+async function send(cmd,payload,label){
+  const f=frame(cmd,payload);
+  log(`» ${label} (${hex(payload)})`,'log-tx');
+  await chWr.writeValueWithoutResponse(f);
+}
+// commande glassesControl 0x41
+const ctl=(payload,label)=>send(0x41,payload,label);
+
+function setConnected(on){
+  $('dot').classList.toggle('on',on);
+  $('state').textContent=on?('Connecté · '+(device?.name||'W610')):'Déconnecté';
+  $('btnConnect').disabled=on; $('btnDisconnect').disabled=!on;
+  for(const id of ['btnInfo','btnBat','btnInv','btnPhoto','btnVideoOn','btnVideoOff','btnFind','btnDur','btnApOn','btnApOff',
+                   'btnAiPhoto','btnAudioOn','btnAudioOff','btnLiveOn','btnLiveOff','btnVoiceOff','btnVoiceOn','btnWearOff','btnWearOn'])
+    $(id).disabled=!on;
+}
+
+async function gattSetup(){
+  server=await device.gatt.connect();
+  const svc=await server.getPrimaryService(SVC);
+  chNtf=await svc.getCharacteristic(C_NTF);
+  chWr =await svc.getCharacteristic(C_WR);
+  await chNtf.startNotifications();
+  chNtf.addEventListener('characteristicvaluechanged',e=>onData(new Uint8Array(e.target.value.buffer)));
+}
+
+async function connect(){
+  if(!navigator.bluetooth){alert('Web Bluetooth indisponible. Ouvre cette page dans Chrome ou Edge (pas Firefox/Safari).');return;}
+  try{
+    log('Sélection de l\'appareil…');
+    device=await navigator.bluetooth.requestDevice({
+      filters:[{namePrefix:'W610'}], optionalServices:[SVC]});
+    device.addEventListener('gattserverdisconnected',onDisconnect);
+  }catch(err){log('Sélection annulée : '+err.message,'log-warn');return;}
+  // La 1re connexion GATT échoue parfois juste après l'appairage (le serveur GATT se coupe
+  // pendant la découverte des services). On réessaie automatiquement — un seul clic suffit.
+  for(let attempt=1;attempt<=4;attempt++){
+    try{
+      log(attempt>1?`Connexion GATT… (tentative ${attempt})`:'Connexion GATT…');
+      await gattSetup();
+      setConnected(true);
+      log('Connecté. Ouverture de session…','log-ok');
+      await ctl([0x02,0x04],'compte (ouvrir session)');   // débloque + renvoie l'inventaire
+      setTimeout(()=>send(0x42,[],'batterie').catch(()=>{}),500);
+      setTimeout(()=>send(0x43,[0x00,0x00],'infos').catch(()=>{}),1100);
+      return;
+    }catch(err){
+      try{if(device.gatt.connected)device.gatt.disconnect();}catch(e){}
+      chNtf=chWr=server=null;
+      if(attempt>=4){log('Échec connexion après plusieurs tentatives : '+err.message,'log-warn');return;}
+      log('Lien instable, nouvelle tentative…','log-sys');
+      await new Promise(r=>setTimeout(r,600));
+    }
+  }
+}
+
+let hbTimer=null;
+function startHeartbeat(){stopHeartbeat();hbTimer=setInterval(()=>send(0x45,[0x04],'heartbeat live').catch(()=>{}),5000);}
+function stopHeartbeat(){if(hbTimer){clearInterval(hbTimer);hbTimer=null;}}
+function onDisconnect(){stopHeartbeat();setConnected(false);chNtf=chWr=server=null;rxBuf=new Uint8Array(0);rxExpect=0;log('Déconnecté.','log-warn');}
+async function disconnect(){try{await ctl([0x02,0x01,0x09],'fin_transfert');}catch(e){} if(device?.gatt.connected)device.gatt.disconnect();}
+
+// ---- réception avec réassemblage des gros paquets (comme _notif) ----
+function onData(d){
+  if(d[0]===0xBC && d.length>=6){
+    const total=6+u16(d,2);
+    if(d.length>=total){packet(d.subarray(0,total));return;}
+    rxBuf=d.slice(); rxExpect=total; return;
+  }
+  if(rxBuf.length){
+    const m=new Uint8Array(rxBuf.length+d.length);m.set(rxBuf);m.set(d,rxBuf.length);rxBuf=m;
+    if(rxBuf.length>=rxExpect){packet(rxBuf.subarray(0,rxExpect));rxBuf=new Uint8Array(0);}
+    return;
+  }
+}
+
+function dec(bytes){try{return new TextDecoder().decode(bytes).replace(/\0+$/,'').trim();}catch(e){return '';}}
+
+function packet(d){
+  const cmd=d[1], p=d.subarray(6);
+  if(cmd===0x59)return;                      // audio micro, ignoré
+  log(`« ${cmd.toString(16).padStart(2,'0')} ${hex(p.subarray(0,32))}${p.length>32?' …':''}`,'log-rx');
+
+  if(cmd===0x42 && p.length>=2){$('vBat').textContent=p[0]+' %'+(p[1]?' (en charge)':'');}
+  if(cmd===0x43 && p.length>=9){
+    const lens=[u16(p,1),u16(p,3),u16(p,5),u16(p,7)];let o=9,s=[];
+    for(const n of lens){s.push(dec(p.subarray(o,o+n)));o+=n;}
+    $('vFw').textContent=s[0]||'–';$('vHw').textContent=s[1]||'–';$('vWfw').textContent=s[2]||'–';
+    log('Infos : '+JSON.stringify(s),'log-ok');
+  }
+  if(cmd===0x44){log('Réponse veille vocale « Hey Cyan » : '+hex(p),'log-ok');}
+  if(cmd===0x46){log('Réponse détection de port : '+hex(p),'log-ok');}
+  if(cmd===0x41){
+    if(p.length===1 && p[0]===0x03){log('⚠ Les lunettes refusent les commandes (verrouillées par leur app officielle).','log-warn');}
+    if(p[0]===0x02&&p[1]===0x04&&p.length>=8) setInv(u16(p,2),u16(p,4),u16(p,6));
+    if(p[0]===0x02&&p[1]===0x01&&p[2]===0x04&&p.length>=8){     // identifiants Wi-Fi AP (prefix 02 01 04 xx)
+      const ls=u16(p,4),lp=u16(p,6);
+      if(p.length>=8+ls+lp){
+        const ssid=dec(p.subarray(8,8+ls)),pwd=dec(p.subarray(8+ls,8+ls+lp));
+        const box=$('wifiBox');box.classList.add('show');
+        box.innerHTML=`Wi-Fi des lunettes :\n  SSID : <b>${ssid}</b>\n  Mot de passe : <b>${pwd}</b>\n  (Rejoins ce réseau depuis le PC → http://192.168.31.1/ )`;
+        log('Identifiants Wi-Fi reçus : '+ssid,'log-ok');
+      }
+    }
+  }
+  if(cmd===0x73){
+    if(p[0]===0x01&&p.length>=7) setInv(u16(p,1),u16(p,3),u16(p,5));
+    if(p[0]===0x05&&p.length>=3){$('vBat').textContent=p[1]+' %'+(p[2]?' (en charge)':'');}
+    if(p[0]===0x0b&&p.length>=2){$('vTemp').textContent=p[1];}
+    if(p[0]===0x08&&p.length>=5){log('IP des lunettes : '+p.subarray(1,5).join('.'),'log-ok');}
+    if(p[0]===0x09&&p[1]===0xff&&p[2]===0x03){log('⚠ Les lunettes vont couper leur Wi-Fi (chauffe probable).','log-warn');}
+    if(p[0]===0x04&&p.length>=2){log('OTA en cours : '+p[1]+' %','log-sys');}
+    if(p[0]===0x07){log('OTA terminée.','log-ok');}
+    if(p[0]===0x0e){log('⚠ Mémoire des lunettes presque pleine.','log-warn');}
+  }
+}
+function setInv(ph,vi,au){$('sPhotos').textContent=ph;$('sVideos').textContent=vi;$('sAudios').textContent=au;}
+
+// ---- boutons ----
+$('btnConnect').onclick=connect;
+$('btnDisconnect').onclick=disconnect;
+$('btnPhoto').onclick   =()=>ctl([0x02,0x01,0x01],'photo');
+$('btnVideoOn').onclick =()=>ctl([0x02,0x01,0x02],'video_on');
+$('btnVideoOff').onclick=()=>ctl([0x02,0x01,0x03],'video_off');
+$('btnFind').onclick    =()=>ctl([0x02,0x01,0x0d],'trouver');
+$('btnApOn').onclick    =()=>ctl([0x02,0x01,0x04,0x02],'wifi_ap');
+$('btnApOff').onclick   =()=>{ $('wifiBox').classList.remove('show'); return ctl([0x02,0x01,0x09],'fin_transfert'); };
+$('btnBat').onclick     =()=>send(0x42,[],'batterie');
+$('btnInfo').onclick    =()=>send(0x43,[0x00,0x00],'infos');
+$('btnInv').onclick     =()=>ctl([0x02,0x04],'compte');
+$('btnAiPhoto').onclick =()=>ctl([0x02,0x01,0x06,0x06,0x06],'photo IA (q6)');
+$('btnAudioOn').onclick =()=>ctl([0x02,0x01,0x08],'audio_on');
+$('btnAudioOff').onclick=()=>ctl([0x02,0x01,0x0c],'audio_off');
+$('btnLiveOn').onclick  =()=>{ ctl([0x02,0x01,0x14,0x01],'live_on'); startHeartbeat(); };
+$('btnLiveOff').onclick =()=>{ stopHeartbeat(); return ctl([0x02,0x01,0x15,0x01],'live_off'); };
+$('btnVoiceOff').onclick=()=>send(0x44,[0x02,0x00],'veille vocale OFF');
+$('btnVoiceOn').onclick =()=>send(0x44,[0x02,0x01],'veille vocale ON');
+$('btnWearOff').onclick =()=>send(0x46,[0x02,0x00],'détection port OFF');
+$('btnWearOn').onclick  =()=>send(0x46,[0x02,0x01],'détection port ON');
+$('btnDur').onclick     =()=>{const s=+$('selDur').value,a=+$('selAngle').value;ctl([0x02,0x02,a&0xFF,s&0xFF,(s>>8)&0xFF],`durée=${s}s angle=${a}`);};
+$('btnClear').onclick   =()=>$('log').innerHTML='';
+
+if(!navigator.bluetooth){
+  $('state').textContent='Web Bluetooth indisponible — ouvre dans Chrome/Edge';
+  log('navigator.bluetooth absent : utilise Chrome ou Edge (desktop ou Android), en https:// ou file://.','log-warn');
+}else{
+  log('Prêt. Clique « Connecter les lunettes » (lunettes allumées, non appairées comme casque).','log-ok');
+}
+</script>
+<script>if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
