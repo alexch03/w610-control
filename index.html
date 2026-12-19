@@ -98,6 +98,8 @@
     <div class="row" style="margin-top:10px">
       <button id="btnMicro" class="primary micro">🎙 Parler</button>
       <button id="btnConv" class="micro" title="Conversation continue : parle quand tu veux, coupe-la en parlant">🗣 Conversation</button>
+      <button id="btnTrad" class="micro" title="Traduction en direct de la personne en face, dans les lunettes">🌐 Traduire</button>
+      <select id="tradReglage" title="Instantané : par petits groupes de mots ; précis : phrase entière"><option value="instantane">instantané</option><option value="precis">précis</option></select>
       <input id="athPhoto" type="file" accept="image/*" hidden>
       <button id="btnAthPhoto">📷 Photo</button>
       <button id="btnAthLunettes" title="Photo prise par les lunettes, envoyée en Bluetooth">👓 Regarde</button>
@@ -757,13 +759,14 @@ function cvJouer(buf){
   const t=Math.max(cv.ctx.currentTime+0.03,cv.fin);s.start(t);cv.fin=t+b.duration;cv.sources.push(s);
   s.onended=()=>{cv.sources=cv.sources.filter(x=>x!==s);};
 }
-async function cvDemarrer(){
+async function cvDemarrer(mode){
   if(!aAcces()){alert('Pas d\'accès à proart (Tailscale ou jeton).');return;}
   try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch(e){}
   cv.flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
   if(!cv.ctx){try{cv.ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000});}catch(e){cv.ctx=new (window.AudioContext||window.webkitAudioContext)();}}
   if(cv.ctx.state==='suspended')await cv.ctx.resume();
-  const q='?session='+encodeURIComponent(ath.session);   // jamais le jeton dans l'URL : 1er message
+  const q='?session='+encodeURIComponent(ath.session)+(mode==='traduction'?'&mode=traduction&vers=fr&reglage='+$('tradReglage').value:'');   // jamais le jeton dans l'URL : 1er message
+  cv.mode=mode||'conversation';
   const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/conversation'+q);
   ws.binaryType='arraybuffer';cv.ws=ws;
   ws.onopen=()=>{
@@ -785,6 +788,9 @@ async function cvDemarrer(){
   try{muBaisser();}catch(e){}
 }
 function cvEvenement(e){
+  if(e.t==='segment'){cv.seg=bulle('moi',e.texte||e.source);metaBulle(cv.seg,'entendu · '+(e.langue||'?'));return;}
+  if(e.t==='traduction'){const b=bulle('elle',e.texte);if(e.delai_s!=null)metaBulle(b,'traduit · '+e.delai_s.toFixed(1)+' s');return;}
+  if(e.t==='ecarte'){if(cv.seg&&cv.seg.remove)cv.seg.remove();return;}
   if(e.t==='ligne'){
     if(e.qui==='lui'){bulle('moi',e.texte);cv.elle=null;}
     else if(e.qui==='ia'){if(!cv.elle){cv.elle=bulle('elle',e.texte);cv.rep=e.texte;}else{cv.rep+=' '+e.texte;texteBulle(cv.elle,cv.rep);}
@@ -800,6 +806,8 @@ function cvEvenement(e){
   else if(e.t==='fin'){cvStop();}
 }
 $('btnConv').onclick=()=>{if(cv.ws)cvStop();else cvDemarrer().catch(err=>{alert('Conversation : '+err.message);cvStop();});};
+$('btnTrad').onclick=()=>{if(cv.ws)cvStop();else cvDemarrer('traduction').catch(err=>{alert('Traduction : '+err.message);cvStop();});};
+$('tradReglage').onchange=()=>{if(cv.ws&&cv.mode==='traduction')cv.ws.send(JSON.stringify({t:'reglage',reglage:$('tradReglage').value}));};
 
 // ---- Boutons des lunettes : IA = parler à ATHENA ; capture = photo/vidéo des lunettes ; côtés = musique (touches du casque) ----
 function boutonIA(debut){
